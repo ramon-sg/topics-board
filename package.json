@@ -1,0 +1,42 @@
+{
+  "name": "topics-board",
+  "version": "0.1.0",
+  "description": "A local panel for the topics of issue-flow: what waits for you, what is being worked on and what can start.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "topics-board": "bundle/cli.js"
+  },
+  "files": [
+    "bundle"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ramon-sg/topics-board.git"
+  },
+  "scripts": {
+    "build": "tsc",
+    "bundle": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node20 --outfile=bundle/cli.js",
+    "test": "tsc && npm run bundle && node --test test/*.test.mjs",
+    "prepublishOnly": "npm test",
+    "lint": "oxlint",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@ramon-sg/eslint-plugin": "0.1.0",
+    "@types/node": "^24.0.0",
+    "esbuild": "0.28.2",
+    "oxlint": "1.90.0",
+    "oxlint-tsgolint": "7.0.2005",
+    "prettier": "3.9.10",
+    "typescript": "^5.9.3"
+  }
+}
