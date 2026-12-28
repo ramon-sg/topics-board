@@ -79,6 +79,7 @@ test("the package has the bundle and no runtime dependencies", () => {
 
   assert.deepEqual(pack.files.map((file) => file.path).sort(), [
     "LICENSE",
+    "README.es.md",
     "README.md",
     "bundle/app/build-lock.json",
     "bundle/app/build.mjs",
