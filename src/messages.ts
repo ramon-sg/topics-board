@@ -239,6 +239,10 @@ Opciones:
     waiting: (seconds: number): string =>
       `Esperando a que el panel responda: hasta ${seconds} segundos.`,
     restoring: "No funcionó. Volviendo a lo que había.",
+    finishing:
+      "Terminando el cambio de versión, para no dejar el panel cerrado. Después termina este comando.",
+    settingsLeft:
+      "No se pudo devolver «startAtLogin» a false en board.json. Cámbialo a mano.",
     edited: (file: string): string =>
       `${file} tenía cambios hechos a mano, y se reemplazó entero.`,
     restored: (version: string): string =>

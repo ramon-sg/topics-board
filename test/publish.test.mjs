@@ -11,7 +11,7 @@ import {
 } from "../dist/publish.js";
 import { LinkKeeper } from "../dist/link-keeper.js";
 import { config, mac } from "./fake-mac.mjs";
-import { until } from "./panel.mjs";
+import { STATUS, until } from "./panel.mjs";
 import { HOST, OTHERS, tailscale, to, web } from "./fake-tailscale.mjs";
 
 const PORT = 4999;
@@ -281,6 +281,39 @@ test("one published while it was turned off is taken away, however many tries", 
   const before = offs();
   await sleep(300);
   assert.equal(offs(), before);
+});
+
+const LOGGED_OUT = { BackendState: "NeedsLogin", Self: { DNSName: "" } };
+
+test("without a session nobody can say whose the port is, and nothing is removed", async (context) => {
+  const t = tailscale(mac(context));
+  await publish(PORT, t.programs);
+  t.set({ status: LOGGED_OUT });
+
+  await assert.rejects(unpublish(PORT, t.programs), (error) => {
+    assert.ok(error instanceof LinkError);
+    assert.match(error.message, /sesión/);
+    return true;
+  });
+  assert.deepEqual(t.changes(), [PUBLISH]);
+});
+
+test("what has to be taken away waits for the session to come back", async (context) => {
+  const k = keeper(context);
+  let looks = 0;
+  Object.defineProperty(k.known, "config", {
+    get: () => config({ tailscale: (looks += 1) === 1, port: PORT }),
+  });
+  k.set({ keeps: true });
+  k.kept.start(PORT);
+  await until(() => k.changes().length >= 2);
+  k.set({ keeps: false, status: LOGGED_OUT });
+  await until(() => k.log.some((line) => /sesión/.test(line)));
+  await sleep(300);
+  assert.ok(k.serve().TCP[PORT]);
+
+  k.set({ status: STATUS });
+  await until(() => k.serve().TCP[PORT] === undefined);
 });
 
 test("ending leaves it published", async (context) => {

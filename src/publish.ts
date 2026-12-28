@@ -367,6 +367,7 @@ export async function unpublish(
   programs: Programs,
 ): Promise<"removed" | "none" | "other" | "renamed"> {
   const host = nameIn(await ask(programs, ["status", "--json"]));
+  if (host === "") throw new LinkError(texts.loggedOut);
   const { kind } = await look(port, programs, host);
   if (kind === "free") return "none";
   if (kind !== "panel") return kind;

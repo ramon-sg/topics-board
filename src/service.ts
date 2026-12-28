@@ -41,6 +41,7 @@ import { programsOf, type Programs } from "./programs.js";
 import { LinkError, linkNow } from "./publish.js";
 import { run } from "./run.js";
 import { textOf } from "./service-error.js";
+import { uncut } from "./signals.js";
 
 /** What can be done with the service. */
 export type ServiceAction = "install" | "remove" | "status";
@@ -123,6 +124,9 @@ class Service {
   readonly #plist: string;
 
   readonly #log: string;
+
+  /** What to exit with if a signal came while the versions changed. */
+  signalCode: number | null = null;
 
   readonly #root: string;
 
@@ -223,7 +227,14 @@ class Service {
       throw error;
     }
 
-    await this.#replace({ copy, plist, port }, before);
+    await uncut(
+      async () => this.#replace({ copy, plist, port }, before),
+      (code) => {
+        this.signalCode = code;
+        say(texts.finishing);
+      },
+    );
+
     say(texts.installed(copy.version, `http://127.0.0.1:${port}`));
     if (isEdited) warn(texts.edited(this.#plist));
     if (isVersioned(runtime)) versioned.unshift(runtime);
@@ -296,16 +307,13 @@ class Service {
       else done.placed.undo();
       if (plist === null) rmSync(this.#plist, { force: true });
       else if (plist !== this.#read()) this.#write(plist);
-      if (!startAtLogin) {
-        await updateConfig(this.#envWith(pathIn("")), { startAtLogin });
+      if (loaded !== null && (await this.#launchctl.look()) === null) {
+        await this.#launchctl.load(this.#plist);
       }
 
+      if (!startAtLogin) await this.#turnOff();
       if (loaded === null) {
         return plist === null ? texts.nothingLeft : texts.asBefore;
-      }
-
-      if ((await this.#launchctl.look()) === null) {
-        await this.#launchctl.load(this.#plist);
       }
 
       return version !== null && (await this.#answers(next.port, version))
@@ -313,6 +321,15 @@ class Service {
         : texts.notRestored(this.#log);
     } catch {
       return texts.notRestored(this.#log);
+    }
+  }
+
+  /** Puts `startAtLogin` back to false. If it cannot, it is told and nothing else stops. */
+  async #turnOff(): Promise<void> {
+    try {
+      await updateConfig(this.#envWith(pathIn("")), { startAtLogin: false });
+    } catch {
+      this.#command.warn(texts.settingsLeft);
     }
   }
 
@@ -566,13 +583,16 @@ export async function service(
     return 1;
   }
 
+  const one = new Service(command);
   try {
-    return await new Service(command)[action]();
+    const code = await one[action]();
+
+    return one.signalCode ?? code;
   } catch (error) {
     const text = textOf(error);
     if (text === null) throw error;
     warn(text);
 
-    return 1;
+    return one.signalCode ?? 1;
   }
 }

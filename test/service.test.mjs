@@ -1,7 +1,7 @@
 // Tests of the automatic start, with a false `launchctl` and a home of their own.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
   cpSync,
@@ -215,6 +215,7 @@ async function setup(context, more = {}) {
     board,
     release,
     source,
+    env,
     breakIt: () =>
       writeFileSync(
         join(source, "bundle", "cli.js"),
@@ -393,6 +394,88 @@ test("with board.json locked the panel that runs is not touched", async (context
   assert.deepEqual([s.l.loaded().pid, s.l.changes()], [pid, ["bootstrap"]]);
   assert.deepEqual(await s.health(), { ok: true, version: "1.0.0" });
   assert.deepEqual(readdirSync(s.support).sort(), ["1.0.0", "current"]);
+});
+
+test("settings that cannot be put back do not stop the old panel from coming back", async (context) => {
+  const s = await setup(context);
+  await s.run("install");
+  writeFileSync(s.board, JSON.stringify({ port: s.port, startAtLogin: false }));
+  s.release("1.1.0");
+  s.breakIt();
+  const lines = [];
+  const say = (line) => {
+    lines.push(line);
+    if (!/No funcionó/.test(line)) return;
+    mkdirSync(`${s.board}.lock`);
+    writeFileSync(join(`${s.board}.lock`, "pid"), String(process.pid));
+  };
+
+  assert.equal(await s.run("install", { times: QUICK, say, warn: say }), 1);
+  assert.match(lines.join("\n"), /corre otra vez la versión 1\.0\.0/);
+  assert.match(lines.join("\n"), /startAtLogin/);
+  assert.deepEqual(await s.health(), { ok: true, version: "1.0.0" });
+});
+
+for (const [signal, code, isBroken] of [
+  ["SIGINT", 130, false],
+  ["SIGHUP", 129, false],
+  ["SIGTERM", 143, true],
+]) {
+  const end = isBroken ? "the old one is back" : "the new one is in";
+  test(`${signal} while the versions change waits until ${end}`, async (context) => {
+    const s = await setup(context);
+    await s.run("install");
+    s.release("1.1.0");
+    if (isBroken) s.breakIt();
+    const main = join(s.tmp, "main.mjs");
+    const options = {
+      env: s.env,
+      source: s.source,
+      platform: "darwin",
+      uid: 501,
+      runtimes: [process.execPath],
+      times: isBroken ? QUICK : { ...QUICK, healthMs: 15_000 },
+      canDraw: false,
+    };
+    writeFileSync(
+      main,
+      `import { service } from ${JSON.stringify(join(ROOT, "dist/service.js"))};
+const say = (line) => console.log(line);
+process.exitCode = await service("install", { ...${JSON.stringify(options)}, say, warn: say });`,
+    );
+    const child = spawn(process.execPath, [main]);
+    context.after(() => child.kill("SIGKILL"));
+    let out = "";
+    let isSent = false;
+    child.stdout.on("data", (chunk) => {
+      out += chunk;
+      if (isSent || !out.includes("Cerrando el panel")) return;
+      isSent = true;
+      child.kill(signal);
+      setTimeout(() => child.kill(signal), 100);
+    });
+    const ended = await new Promise((done) => {
+      child.on("close", (...how) => done(how));
+    });
+
+    assert.deepEqual(ended, [code, null], out);
+    assert.equal(out.match(/Terminando/g)?.length, 1, out);
+    const version = isBroken ? "1.0.0" : "1.1.0";
+    assert.deepEqual(await s.health(), { ok: true, version });
+    assert.ok(!existsSync(`${s.support}.lock`));
+  });
+}
+
+test("the signals are as before once it ends, well or not", async (context) => {
+  const s = await setup(context);
+  const count = () =>
+    ["SIGINT", "SIGTERM", "SIGHUP"].map((one) => process.listenerCount(one));
+  const before = count();
+  assert.equal(await s.run("install"), 0, s.said());
+  assert.deepEqual(count(), before);
+  s.breakIt();
+  assert.equal(await s.run("install", { times: QUICK }), 1);
+  assert.deepEqual(count(), before);
 });
 
 const occupy = async (context, port) => {
