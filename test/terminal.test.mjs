@@ -146,12 +146,25 @@ test("a creation that times out never opens two terminals", async (context) => {
   );
   assert.deepEqual(s.opened(), []);
 
-  // NOTE: one with that name from before is not the new one.
+  // NOTE: one with that name from before is not the new one, which may still come up.
   const old = { ref: "workspace:1", title: "list", window: "W1" };
   s.setCmux({
     mode: "lost",
     workspaces: [{ ...old, current_directory: s.tmp }],
   });
+  for (const terminal of ["cmux", "auto"]) {
+    await assert.rejects(open(s, {}, terminal), (error) => {
+      assert.match(error.message, /Míralo ahí antes/);
+      return error.maybeOpened === true;
+    });
+  }
+  assert.deepEqual(s.opened(), []);
+});
+
+test("one that cmux rejects opens in the default terminal, or says so", async (context) => {
+  const s = mac(context);
+  s.setCmux({ mode: "rejected" });
+
   await assert.rejects(
     open(s, {}, "cmux"),
     (error) => error.maybeOpened === false,

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -13,7 +14,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { buildBoard } from "../dist/board.js";
-import { closeTopic } from "../dist/close.js";
+import { closePreview, closeTopic } from "../dist/close.js";
 import { readCheckout } from "../dist/worktrees.js";
 import { config, input, mac, pr, SILENT, TIMES, topic } from "./fake-mac.mjs";
 
@@ -155,6 +156,12 @@ function setup(context, { folder = "wt list" } = {}) {
       ...more,
     });
 
+  const preview = async () =>
+    closePreview(buildBoard(await read()).cards[0], {
+      programs: s.programs,
+      read,
+    });
+
   /** Locks the worktree as `issue-flow` does while Claude runs. */
   const lock = (pid, reason = `claude session issue-flow ${pid}`) =>
     git(main, "worktree", "lock", "--reason", reason, wt);
@@ -186,6 +193,7 @@ function setup(context, { folder = "wt list" } = {}) {
     terminal,
     read,
     close,
+    preview,
     setTopic: (more) => (one = { ...one, ...more }),
     setReading: (more) => (reading = more),
     pruned: () =>
@@ -321,6 +329,244 @@ stops("a repo that could not be read now", "kept", (s) => {
   const { close, read } = s;
   const repos = [{ repo: "acme/widgets", problem: "x" }];
   s.close = () => close({ read: async () => ({ ...(await read()), repos }) });
+});
+
+stops("a topic with another PR open", "kept", (s) =>
+  s.setTopic({
+    prs: [
+      pr({ state: "MERGED", mergedAt: "2027-01-10T09:00:00Z" }),
+      pr({ number: 9, branch: "feat/list-2" }),
+    ],
+  }),
+);
+stops("a topic being started", "kept", (s) =>
+  s.setReading({ starting: new Set(["acme/widgets:list"]) }),
+);
+for (const [as, command] of [
+  ["/home/ana/.local/bin/claude", "claude"],
+  ["claude", "claude --resume x"],
+  [
+    "/home/ana/.local/share/claude/versions/2.1.3",
+    "/home/ana/.local/share/claude/versions/2.1.3 --resume x",
+  ],
+  ["node", "/home/ana/.local/bin/claude --continue"],
+  ["node", "node /x/node_modules/@anthropic-ai/claude-code/cli.js -c"],
+  ["bun", "bun /x y/node_modules/.bin/claude"],
+  ["/Applications/Some.app/Contents/Resources/claude", "claude"],
+]) {
+  stops(`a Claude without its file (${as}: ${command})`, "working", (s) =>
+    s.start(s.wt, { as, command }),
+  );
+}
+test("a program that only names Claude is not one", async (context) => {
+  const s = setup(context);
+  for (const [as, command] of [
+    [
+      "/Applications/cmux.app/x/cmux",
+      "/Applications/cmux.app/x/cmux hooks claude inbox-wait",
+    ],
+    ["node", "node /x/server.js claude"],
+    ["vim", "vim notes/claude"],
+    ["/bin/zsh", "/bin/zsh -c source /home/ana/.claude/shell-snapshots/a.sh"],
+  ]) {
+    await s.start(s.wt, { as, command });
+  }
+
+  assert.equal(await s.close(), null);
+});
+
+stops("a Claude and no folder of sessions", "working", async (s) => {
+  await s.start(s.wt, { as: "claude", command: "claude" });
+  const { close } = s;
+  s.close = () => close({ sessionsFolder: join(s.tmp, "none") });
+});
+stops("a process whose command cannot be read", "working", (s) => {
+  s.processes.commandOf = async () => null;
+});
+stops("the program of the panel in there", "own", (s) => {
+  mkdirSync(join(s.wt, "bundle"));
+  writeFileSync(join(s.wt, "bundle", "cli.js"), "");
+  const link = join(s.tmp, "topics-board");
+  symlinkSync(join(s.wt, "bundle", "cli.js"), link);
+  const { close } = s;
+  s.close = async () => {
+    const [, before] = process.argv;
+    process.argv[1] = link;
+    try {
+      return await close();
+    } finally {
+      process.argv[1] = before;
+    }
+  };
+});
+
+/** Makes git ignore a folder of every checkout. */
+const ignore = (s, ...names) =>
+  writeFileSync(join(s.main, ".git", "info", "exclude"), names.join("\n"));
+
+stops("a clone in an ignored folder", "dirty", (s) => {
+  ignore(s, "tmp/");
+  mkdirSync(join(s.wt, "tmp", "deep"), { recursive: true });
+  s.git(s.wt, "clone", s.origin, join(s.wt, "tmp", "deep", "copy"));
+});
+stops("a clone in node_modules", "dirty", (s) => {
+  ignore(s, "node_modules/");
+  mkdirSync(join(s.wt, "node_modules"));
+  s.git(s.wt, "clone", s.origin, join(s.wt, "node_modules", "copy"));
+});
+stops("a worktree of another repo in an ignored folder", "dirty", (s) => {
+  ignore(s, "tmp/");
+  s.git(s.origin, "worktree", "add", "-b", "x", join(s.wt, "tmp", "x"), "main");
+});
+stops("an ignored folder that cannot be searched", "dirty", (s) => {
+  ignore(s, "tmp/");
+  const shut = join(s.wt, "tmp");
+  mkdirSync(shut, { mode: 0o000 });
+  const { close } = s;
+  s.close = async () => {
+    try {
+      return await close();
+    } finally {
+      chmodSync(shut, 0o700);
+    }
+  };
+});
+stops("a search that takes too long", "dirty", (s) => {
+  s.script("find", "sleep 20");
+  const { find } = s.programs;
+  s.programs.find = (name) =>
+    name === "find" ? join(s.bin, name) : find(name);
+  const { close } = s;
+  s.close = () => close({ times: { ...TIMES, searchMs: 200 } });
+});
+
+test("a session that gets busy after the last look is not ended", async (context) => {
+  const s = setup(context);
+  const claude = await s.start(s.wt, { as: "claude", command: "claude" });
+  const say = (status) =>
+    s.writeSession("1.json", { pid: claude.pid, cwd: s.wt, status });
+  say("idle");
+  const { list } = s.processes;
+  let looks = 0;
+  s.processes.list = async () => {
+    looks += 1;
+    if (looks === 3) say("busy");
+    return list();
+  };
+
+  assert.equal(await s.close(), "working");
+  await s.untouched(claude);
+});
+
+test("each signal looks at the sessions again", async (context) => {
+  const s = setup(context);
+  const first = await s.start(s.wt, { stubborn: true });
+  const claude = await s.start(s.wt, { as: "claude", command: "claude" });
+  const say = (status) =>
+    s.writeSession("1.json", { pid: claude.pid, cwd: s.wt, status });
+  const signals = [];
+  const closeWith = (turn) => {
+    say("idle");
+    signals.length = 0;
+    return s.close({
+      signal: (pid, name) => {
+        signals.push([pid, name]);
+        if (signals.length === turn) say("busy");
+      },
+    });
+  };
+
+  assert.equal(await closeWith(1), "working");
+  assert.deepEqual(signals, [[first.pid, "SIGTERM"]]);
+  assert.equal(await closeWith(2), "working");
+  assert.deepEqual(signals, [
+    [first.pid, "SIGTERM"],
+    [claude.pid, "SIGTERM"],
+  ]);
+  assert.ok(s.isUp(claude));
+  assert.ok(existsSync(s.wt));
+});
+
+test("a Claude that takes long to end is still ended", async (context) => {
+  const s = setup(context);
+  const claude = await s.start(s.wt, {
+    stubborn: true,
+    as: "claude",
+    command: "claude",
+  });
+  const file = { pid: claude.pid, cwd: s.wt, status: "idle" };
+  s.writeSession("1.json", file);
+
+  const result = await s.close({
+    signal: (pid, name) => {
+      // NOTE: it takes its file away first.
+      s.writeSession("1.json", { ...file, pid: 0 });
+      process.kill(pid, name);
+    },
+  });
+
+  assert.equal(result, null);
+  assert.equal(s.isUp(claude), false);
+});
+
+test("previews what git ignores and nobody else has", async (context) => {
+  const s = setup(context);
+  const names = [".env*", "notes/", "same/", "data/", "node_modules/"];
+  ignore(s, ...names, "dist/", ".next/", "*.log", ".cache/", "part*");
+  const write = (root, path, text = path) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  write(s.main, ".env", "A=1");
+  write(s.wt, ".env", "A=1");
+  write(s.main, ".env.local", "A=1");
+  write(s.wt, ".env.local", "A=2");
+  write(s.wt, "notes/ñ/idea 1.md");
+  write(s.wt, "notes/idea.md");
+  for (const root of [s.main, s.wt]) write(root, "same/deep/file");
+  for (const root of [s.main, s.wt]) write(root, "data/one");
+  write(s.wt, "data/two");
+  write(s.wt, "node_modules/x/index.js");
+  write(s.wt, "dist/a.js");
+  write(s.wt, ".next/a.js");
+  write(s.wt, ".cache/a");
+
+  assert.deepEqual(await s.preview(), {
+    ignored: [".env.local", "data/", "notes/"],
+    more: 0,
+  });
+
+  for (let index = 0; index < 25; index += 1) write(s.wt, `part${index}`);
+  const { ignored, more } = await s.preview();
+  assert.equal(ignored.length, 20);
+  assert.equal(more, 8);
+  assert.ok(existsSync(s.wt));
+});
+
+test("without a worktree to delete there is nothing to preview", async (context) => {
+  const s = setup(context);
+  writeFileSync(join(s.wt, ".env"), "A=1");
+  const nothing = { ignored: [], more: 0 };
+
+  assert.equal((await s.preview()).ignored.length, 1);
+  s.setTopic({ state: "in-progress" });
+  assert.deepEqual(await s.preview(), nothing);
+  s.setTopic({ state: "done" });
+  assert.equal(await s.close(), null);
+  assert.deepEqual(await s.preview(), nothing);
+});
+
+test("a preview that git cannot give is an error, not an empty one", async (context) => {
+  const s = setup(context);
+  const git = s.programs.find("git");
+  s.script(
+    "git",
+    `case "$*" in *--ignored*) exit 1;; esac\nexec "${git}" "$@"`,
+  );
+  const { find } = s.programs;
+  s.programs.find = (name) => (name === "git" ? join(s.bin, name) : find(name));
+
+  await assert.rejects(s.preview());
 });
 
 test("if the processes cannot be listed, nothing is touched", async (context) => {
@@ -606,6 +852,15 @@ for (const command of [
 }
 stops("a lock of issue-flow without its pid at the end", "locked", (s) =>
   s.lock(0, "claude session issue-flow"),
+);
+stops("a lock that only looks like one of a session", "locked", (s, child) =>
+  s.lock(0, `claude session issue-flow 99999999 no tocar ${child.pid}`),
+);
+stops("a lock that a person wrote about a session", "locked", (s) =>
+  s.lock(0, "claude session de Ana 99999999"),
+);
+stops("a lock of a session with only a number", "locked", (s) =>
+  s.lock(0, "claude session 99999999"),
 );
 stops("a lock of another program that runs", "locked", async (s) => {
   const other = await s.start(s.main, { command: FLOW });

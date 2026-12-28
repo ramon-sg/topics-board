@@ -96,14 +96,17 @@ Opciones:
     onlyTerminal:
       "Se cerró su terminal. No se encontró un worktree suyo; si queda uno, sigue ahí.",
     dirty:
-      "No se tocó su worktree: tiene cambios sin commitear, algo de git a medias, un submódulo u otro worktree dentro.",
+      "No se tocó su worktree: tiene cambios sin commitear, algo de git a medias, un submódulo u otro repo dentro, o no se pudo revisar entero.",
     unpushed:
       "No se tocó su worktree: tiene commits que no están en GitHub, o no se pudo comprobar.",
     locked: "No se tocó nada: alguien bloqueó su worktree a mano.",
     own: "No se tocó nada: el panel corre dentro de su worktree.",
-    working: "No se tocó nada: ahí hay una sesión de Claude trabajando.",
+    working:
+      "Ahí hay una sesión de Claude trabajando, o no se sabe si trabaja. Su worktree y su terminal siguen ahí.",
     kept: "Su worktree y su terminal siguen ahí. Míralo con issue-flow worktree prune.",
     busy: "Su worktree ya no está, pero la terminal sigue abierta: algo corre en ella o cmux no respondió.",
+    noPreview:
+      "No se pudo ver qué archivos ignorados por git se borrarían con su worktree.",
     noProcesses:
       "No se tocó nada: no se pudo ver qué procesos corren en su worktree.",
   },

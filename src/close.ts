@@ -4,31 +4,32 @@
  * told; it is looked at before touching anything and again right before deleting.
  */
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, join, sep } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { buildBoard, type Card } from "./board.js";
-import { closeWorkspace, CMUX_TIMES, type CmuxTimes } from "./cmux.js";
+import { closeWorkspace, CMUX_TIMES } from "./cmux.js";
 import { issueFlow, type IssueFlow } from "./issue-flow.js";
 import { isDirty, isUnpushed, leftBranch, type MergedPrs } from "./loss.js";
 import { messages } from "./messages.js";
-import { isInside, realPath } from "./paths.js";
-import {
-  findPlaces,
-  listTopics,
-  type BoardInput,
-  type Place,
-} from "./places.js";
+import { realPath } from "./paths.js";
+import { findPlaces, listTopics, type Place } from "./places.js";
+import { previewOf, type ClosePreview } from "./preview.js";
 import type { Programs } from "./programs.js";
 import { run } from "./run.js";
-import { readLive, type LiveSession } from "./sessions.js";
-import {
-  systemProcesses,
-  type Processes,
-  type SystemProcess,
-} from "./system-processes.js";
+import { systemProcesses } from "./system-processes.js";
 import { assertId } from "./terminal.js";
+import {
+  endAll,
+  FIRST_PID,
+  lookAt,
+  runningIn,
+  sessionsIn,
+  type CloseTimes,
+  type CloseTools,
+  type Running,
+  type Tools,
+} from "./worktree-processes.js";
 import { readCheckout, type Checkout, type Worktree } from "./worktrees.js";
+
+export type { CloseTimes, CloseTools } from "./worktree-processes.js";
 
 /** Why a topic was not closed, or not all of it. */
 export type CloseReason =
@@ -40,34 +41,12 @@ export type CloseReason =
   | "locked"
   /** The panel runs in its worktree; nothing was touched. */
   | "own"
-  /** A Claude session there is at work; nothing was touched. */
+  /** A Claude session there is, or may be, at work; its worktree was not deleted. */
   | "working"
   /** Its worktree and its terminal are still there. */
   | "kept"
   /** Its worktree is gone, and its terminal may be open. */
   | "busy";
-
-/** How long things are waited for, in milliseconds. */
-export interface CloseTimes extends CmuxTimes {
-  /** For the processes to end, after each signal. */
-  exitMs: number;
-}
-
-/** What closing needs. */
-export interface CloseTools {
-  programs: Programs;
-  /** Reads the repos and this computer again. */
-  read: () => Promise<BoardInput>;
-  /** Where the sessions of Claude are, as `sessionsFolder` gives it. */
-  sessionsFolder: string;
-  processes?: Processes;
-  /** Sends a signal; it may fail if the process is gone. */
-  signal?: (pid: number, name: NodeJS.Signals) => void;
-  times?: CloseTimes;
-}
-
-/** The tools, whole. */
-type Tools = Required<CloseTools>;
 
 /** The worktree to delete, as it was found. */
 interface Target {
@@ -100,130 +79,22 @@ const TIMES: CloseTimes = { ...CMUX_TIMES, exitMs: 5000 };
 /** `prune` also stops the containers of the worktree and asks GitHub. */
 const PRUNE_LIMITS = { timeoutMs: 600_000, maxBytes: 4_000_000 };
 
-/** The lock of a Claude session, which ends with the process that set it. */
-const SESSION_LOCK = /^claude session\b.*?\b(\d+)\)?$/u;
+/** The lock `issue-flow` sets while the Claude it launched runs, with its own pid. */
+const FLOW_LOCK = /^claude session issue-flow (\d+)$/u;
 
-/** The one `issue-flow` sets while the Claude it launched runs, with its own pid. */
-const FLOW_LOCK = /^claude session issue-flow \d+$/u;
+/** The one Claude sets itself on the worktrees it makes. */
+const CLAUDE_LOCK = /^claude session \S+ \(pid (\d+)\)$/u;
 
 /**
- * The command of an `issue-flow` starting work: node or bun, the flags the panel gives, the program by
- * its path in a package and the order. The path may have spaces, but none before a `/`: that
- * would be another argument.
+ * The command of an `issue-flow` starting work: node or bun, the flags the panel gives, the
+ * program by its path in a package and the order. The path may have spaces, but none before a
+ * `/`: that would be another argument.
  */
 const FLOW_COMMAND =
   /^(?:\/(?:(?! \/).)*\/)?(?:node|bun)(?: --(?:config|env-file)=(?:(?! \/| --).)*)* \/(?:(?! \/).)*\/node_modules\/(?:@ramon-sg\/issue-flow\/bundle\/cli\.js|\.bin\/issue-flow) (?:topics start [a-z\d-]+|issue start \d+)(?: |$)/u;
 
-/** The apps of the Mac: one opened from the worktree is not part of its work. */
-const APPS = [
-  "/Applications",
-  "/System/Applications",
-  join(homedir(), "Applications"),
-];
-
-/** A terminal that many share: ending its server would end those of other work. */
-const SHARED_TERMINAL = /^(?:tmux|screen|zellij)(?![\w-])/iu;
-
-/** The first process of the system. */
-const FIRST_PID = 1;
-
 /** The topics being closed, by key. */
 const closing = new Map<string, Promise<CloseReason | null>>();
-
-/**
- * Whether a program serves more than one worktree.
- * @param program - Its path or its name.
- * @returns True if it must not be ended.
- */
-function isShared(program: string): boolean {
-  return (
-    APPS.some((folder) => program.startsWith(`${folder}${sep}`)) ||
-    SHARED_TERMINAL.test(basename(program))
-  );
-}
-
-/**
- * This process and those it comes from.
- * @param all - The processes there are.
- * @returns Their ids.
- */
-function ownLine(all: SystemProcess[]): Set<number> {
-  const parents = new Map(all.map(({ pid, ppid }) => [pid, ppid]));
-  const line = new Set([process.pid]);
-  // NOTE: a Set also goes through what is added to it meanwhile.
-  for (const pid of line) {
-    const parent = parents.get(pid) ?? 0;
-    if (parent > 0) line.add(parent);
-  }
-
-  return line;
-}
-
-/** What runs in a worktree. */
-interface Running {
-  /** Those that can be ended. */
-  pids: number[];
-  /** Whether this process, or one it comes from, is there. */
-  isOwn: boolean;
-  /** Every process of the system, and the ids of this one and those it comes from. */
-  all: SystemProcess[];
-  line: ReadonlySet<number>;
-}
-
-/**
- * The processes that would be left without their folder.
- * @param folder - The worktree.
- * @param tools - What lists them.
- * @returns Them, with the list they were found in.
- * @throws Error if they cannot be listed.
- */
-async function runningIn(folder: string, tools: Tools): Promise<Running> {
-  let all: SystemProcess[];
-  try {
-    all = await tools.processes.list();
-  } catch {
-    throw new Error(messages.close.noProcesses);
-  }
-
-  const line = ownLine(all);
-  const user = process.getuid?.();
-  const inside = all.filter(
-    ({ pid, uid, cwd }) =>
-      pid > FIRST_PID &&
-      uid === user &&
-      cwd !== null &&
-      isInside(folder, realPath(cwd)),
-  );
-
-  return {
-    pids: inside
-      .filter(({ pid, program }) => !line.has(pid) && !isShared(program))
-      .map(({ pid }) => pid),
-    isOwn:
-      isInside(folder, realPath(process.cwd())) ||
-      inside.some(({ pid }) => line.has(pid)),
-    all,
-    line,
-  };
-}
-
-/**
- * The live sessions of a worktree, of its topic or not.
- * @param folder - The worktree.
- * @param pids - The processes that run in it: a session may have been opened elsewhere.
- * @param tools - Where they are.
- * @returns Them.
- */
-function sessionsIn(
-  folder: string,
-  pids: number[],
-  tools: Tools,
-): LiveSession[] {
-  return readLive(tools.sessionsFolder).filter(
-    ({ pid, cwd }) =>
-      pids.includes(pid) || (cwd !== null && isInside(folder, cwd)),
-  );
-}
 
 /**
  * Finds the worktree again, as git has it now.
@@ -283,7 +154,8 @@ async function lockStateOf(
   tools: Tools,
 ): Promise<LockState> {
   if (lock === null) return { is: "free" };
-  const pid = Number(SESSION_LOCK.exec(lock)?.[1] ?? 0);
+  const [, written] = FLOW_LOCK.exec(lock) ?? CLAUDE_LOCK.exec(lock) ?? [];
+  const pid = Number(written ?? 0);
   if (pid === 0) return { is: "held" };
   const running = await runningIn(folder, tools);
   const isThere = running.all.some((one) => one.pid === pid);
@@ -307,54 +179,19 @@ async function obstacleOf(
   target: Target,
   tools: Tools,
 ): Promise<CloseReason | Exclude<LockState, { is: "held" }>> {
-  const { programs } = tools;
+  const { programs, times } = tools;
   const current = await currentOf(target, programs);
   if (typeof current === "string") return current;
   const { checkout, worktree } = current;
   const state = await lockStateOf(worktree.lock, target.folder, tools);
   if (state.is === "held") return "locked";
-  if (await isDirty(worktree.path, checkout, programs)) return "dirty";
+  if (await isDirty(worktree.path, checkout, programs, times.searchMs)) {
+    return "dirty";
+  }
 
   return (await isUnpushed(worktree, target.merged, programs))
     ? "unpushed"
     : state;
-}
-
-/**
- * Ends some processes: asks first and, to those that stay, insists. One that comes up
- * meanwhile is asked nothing.
- * @param list - Gives those that are still there; it is asked right before each signal.
- * @param tools - What signals, and how long to wait.
- * @returns Whether none is left.
- * @throws What the list throws.
- */
-async function endAll(
-  list: () => Promise<number[]>,
-  tools: Tools,
-): Promise<boolean> {
-  const { signal, times } = tools;
-  let left = await list();
-  const asked = new Set(left);
-
-  for (const name of ["SIGTERM", "SIGKILL"] as const) {
-    for (const pid of left.filter((one) => asked.has(one))) {
-      try {
-        signal(pid, name);
-      } catch {
-        // NOTE: it ended by itself, or it stays in the list.
-      }
-    }
-
-    const until = Date.now() + times.exitMs;
-    while (left.length > 0 && Date.now() < until) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- it is a pause
-      await sleep(times.pollMs);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each look waits for the one before
-      left = await list();
-    }
-  }
-
-  return left.length === 0;
 }
 
 /**
@@ -363,19 +200,19 @@ async function endAll(
  * @param launcher - It, as found before ending Claude.
  * @param target - The worktree.
  * @param tools - What lists and signals.
- * @returns Whether it is gone. False if it is not known to be the same process any more.
+ * @returns As `endAll`; `left` too if it is not known to be the same process any more.
  * @throws Error if the processes cannot be listed.
  */
 async function endLauncher(
   launcher: Launcher,
   target: Target,
   tools: Tools,
-): Promise<boolean> {
+): Promise<"ended" | "left" | "working"> {
   const { pid, command, lock } = launcher;
   const current = await currentOf(target, tools.programs);
-  if (typeof current === "string") return false;
+  if (typeof current === "string") return "left";
   const { lock: now } = current.worktree;
-  if (now !== null && now !== lock) return false;
+  if (now !== null && now !== lock) return "left";
 
   /**
    * Looks at it again.
@@ -390,12 +227,14 @@ async function endLauncher(
     return isSame ? [pid] : [];
   };
 
-  if ((await list()).length > 0) return endAll(list, tools);
+  if ((await list()).length > 0) {
+    return endAll(list, target.folder, tools);
+  }
 
   // NOTE: it ended by itself, or what has its pid now is something else or cannot be read.
   const { all } = await runningIn(target.folder, tools);
 
-  return all.every((one) => one.pid !== pid);
+  return all.every((one) => one.pid !== pid) ? "ended" : "left";
 }
 
 /**
@@ -475,10 +314,12 @@ async function endAndDelete(
   const inside = async (): Promise<number[]> =>
     (await runningIn(folder, tools)).pids;
 
-  if (!(await endAll(inside, tools))) return "kept";
-  if (launcher !== null && !(await endLauncher(launcher, target, tools))) {
-    return "kept";
+  let result = await endAll(inside, folder, tools);
+  if (result === "ended" && launcher !== null) {
+    result = await endLauncher(launcher, target, tools);
   }
+
+  if (result !== "ended") return result === "working" ? "working" : "kept";
 
   if (!(await releaseLock(target, tools))) return "kept";
   const lost = await obstacleOf(target, tools);
@@ -514,14 +355,9 @@ async function removeWorktree(
   const flow = await issueFlow(repo, main, programs);
   if ("problem" in flow) throw new Error(flow.problem);
 
-  // NOTE: the last thing before the signals, since a session may be given work any time.
-  const { pids } = await runningIn(folder, tools);
-  const sessions = sessionsIn(folder, pids, tools);
+  const { isWorking, sessions } = await lookAt(folder, new Set(), tools);
   // NOTE: an `issue-flow` that has the lock without a session is still opening it.
-  if (
-    sessions.some(({ status }) => status !== "idle") ||
-    (launcher !== null && sessions.length === 0)
-  ) {
+  if (isWorking || (launcher !== null && sessions.length === 0)) {
     return "working";
   }
 
@@ -556,6 +392,52 @@ async function isHalfDone(
   return left.some((branch) => branch !== null && branches.includes(branch));
 }
 
+/** A topic that can be closed. */
+interface Closable {
+  place: Place;
+  /** Its worktree; null without one. */
+  target: Target | null;
+  /** The branches of its PRs. */
+  branches: Array<string | null>;
+}
+
+/**
+ * Reads a topic again to close it.
+ * @param card - The topic, as the page has it.
+ * @param read - Reads the repos and this computer.
+ * @returns It; null if it is not over, has a PR open, is being started or is not known.
+ */
+async function closableOf(
+  card: Card,
+  read: CloseTools["read"],
+): Promise<Closable | null> {
+  const input = await read();
+  const fresh = buildBoard(input).cards.find(({ key }) => key === card.key);
+  const place = findPlaces(input).get(card.key);
+  const topic = listTopics(input).find(({ key }) => key === card.key)?.topic;
+  if (!fresh || !place || !topic) return null;
+  if (fresh.reason !== "to-close" && fresh.steps.closed !== true) return null;
+  if (input.starting.has(card.key)) return null;
+  if (topic.prs.some(({ state }) => state === "OPEN")) return null;
+
+  const { worktree, checkout, repo } = place;
+  const merged = topic.prs.filter(({ state }) => state === "MERGED");
+
+  return {
+    place,
+    branches: topic.prs.map(({ branch }) => branch),
+    target:
+      worktree === null || checkout === null
+        ? null
+        : {
+            folder: realPath(worktree.path),
+            branch: worktree.branch,
+            main: checkout,
+            merged: { repo, numbers: merged.map((pr) => pr.number) },
+          },
+  };
+}
+
 /**
  * Closes a topic, with nobody else closing it.
  * @param card - The topic, as the page has it.
@@ -564,28 +446,12 @@ async function isHalfDone(
  */
 async function close(card: Card, tools: Tools): Promise<CloseReason | null> {
   const { programs, times } = tools;
-  const input = await tools.read();
-  const fresh = buildBoard(input).cards.find(({ key }) => key === card.key);
-  const place = findPlaces(input).get(card.key);
-  if (fresh === undefined || place === undefined) return "kept";
-
-  if (fresh.reason !== "to-close" && fresh.steps.closed !== true) return "kept";
-  const { worktree } = place;
-  const prs =
-    listTopics(input).find(({ key }) => key === card.key)?.topic.prs ?? [];
-
-  if (worktree === null) {
-    const branches = prs.map(({ branch }) => branch);
+  const closable = await closableOf(card, tools.read);
+  if (closable === null) return "kept";
+  const { place, target, branches } = closable;
+  if (target === null) {
     if (await isHalfDone(place, branches, programs)) return "dirty";
   } else {
-    const merged = prs.filter(({ state }) => state === "MERGED");
-    const target = {
-      folder: realPath(worktree.path),
-      branch: worktree.branch,
-      main: place.checkout ?? "",
-      merged: { repo: place.repo, numbers: merged.map((pr) => pr.number) },
-    };
-
     const reason = await removeWorktree(target, place.repo, tools);
     if (reason !== null) return reason;
   }
@@ -632,4 +498,33 @@ export async function closeTopic(
   } finally {
     closing.delete(card.key);
   }
+}
+
+/**
+ * What git ignores in the worktree of a topic and closing it would delete, for the person to
+ * confirm. It changes nothing.
+ * @param card - The topic, as the page has it.
+ * @param tools - How to read and to run git.
+ * @returns It; empty if closing would delete no worktree.
+ * @throws Error if its id is not one or git cannot tell; the message is for the user.
+ * @example (await closePreview(card, { programs, read })).ignored // [".env"]
+ */
+export async function closePreview(
+  card: Card,
+  tools: Pick<CloseTools, "programs" | "read">,
+): Promise<ClosePreview> {
+  assertId(card.id);
+  const { programs, read } = tools;
+  const target = (await closableOf(card, read))?.target ?? null;
+  if (
+    target === null ||
+    typeof (await currentOf(target, programs)) === "string"
+  ) {
+    return { ignored: [], more: 0 };
+  }
+
+  const preview = await previewOf(target.folder, target.main, programs);
+  if (preview === null) throw new Error(messages.close.noPreview);
+
+  return preview;
 }
