@@ -157,6 +157,57 @@ test("a page hidden for a minute stops listening, and says nothing", async (cont
   assert.ok(!b.told.some((one) => one.startsWith("lost")), b.told.join());
 });
 
+for (const [name, event] of [
+  ["focus"],
+  ["online"],
+  ["pageshow", { persisted: false }],
+  ["pageshow", { persisted: true }],
+]) {
+  const title = `${name}${event ? ` (persisted: ${event.persisted})` : ""}`;
+
+  test(`${title} wakes a page that is seen, though nobody said so`, async (context) => {
+    const b = start(context, () => [200, BOARD]);
+    await b.breathe();
+    hide(b, true);
+    await b.pass(61_000);
+    const { length } = b.sources;
+    b.fire(name, event);
+    await b.breathe();
+    assert.equal(b.sources.length, length, "still hidden");
+
+    document.hidden = false;
+    b.fire(name, event);
+    assert.equal(b.sources.length, length + 1);
+    assert.equal(b.source().closed, false);
+    b.fire("visibilitychange");
+    assert.equal(b.sources.length, length + 1, "only once");
+    await b.pass(5000);
+    assert.equal(b.source().closed, false);
+    assert.ok(!b.told.some((one) => one.startsWith("lost")), b.told.join());
+  });
+}
+
+test("a page seen again without a word does not go to rest", async (context) => {
+  const b = start(context, () => [200, BOARD]);
+  await b.breathe();
+  hide(b, true);
+  await b.pass(40_000);
+  b.source().send("beat");
+  document.hidden = false;
+  await b.pass(25_000);
+  assert.equal(b.source().closed, false);
+});
+
+test("a page that rests and is seen wakes by itself in a while", async (context) => {
+  const b = start(context, () => [200, BOARD]);
+  await b.breathe();
+  hide(b, true);
+  await b.pass(61_000);
+  document.hidden = false;
+  await b.pass(30_000);
+  assert.equal(b.source().closed, false);
+});
+
 test("one hidden for less goes on with the same notices", async (context) => {
   const b = start(context, () => [200, BOARD]);
   await b.breathe();

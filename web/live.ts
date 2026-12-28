@@ -182,17 +182,19 @@ export class Live {
 
     addEventListener("online", () => this.#reopen());
     addEventListener("pageshow", (event) => {
-      if (event.persisted) this.#reopen();
+      if (event.persisted || this.#isResting) this.#reopen();
     });
 
     addEventListener("focus", () => {
-      if (Date.now() - this.#readAt > FRESH_MS) void this.look();
+      if (this.#isResting) this.#reopen();
+      else if (Date.now() - this.#readAt > FRESH_MS) void this.look();
     });
 
     setInterval(() => {
       if (document.hidden) return;
       const silence = Date.now() - this.#heardAt;
-      if (this.#source !== null && silence >= SILENCE_MS) this.#reopen();
+      const isDead = this.#source !== null && silence >= SILENCE_MS;
+      if (isDead || this.#isResting) this.#reopen();
       else void this.#beat();
     }, BEAT_EVERY_MS);
   }
@@ -228,9 +230,14 @@ export class Live {
     this.#events.found();
   }
 
-  /** Opens the notices again and reads: those of before may be dead without telling. */
+  /**
+   * Opens the notices again and reads: those of before may be dead without telling. A page that
+   * rests does it only if it is seen, which `visibilitychange` may not have told.
+   */
   #reopen(): void {
-    if (this.#isResting) return;
+    if (this.#isResting && document.hidden) return;
+    this.#isResting = false;
+    this.#hiddenAt = Date.now();
     this.#failures = 0;
     this.#open();
     void this.look();
@@ -241,6 +248,7 @@ export class Live {
     this.#hiddenAt = Date.now();
     clearTimeout(this.#rest);
     this.#rest = setTimeout(() => {
+      if (!document.hidden) return;
       this.#isResting = true;
       clearTimeout(this.#retry);
       this.#source?.close();
