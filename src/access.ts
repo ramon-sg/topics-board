@@ -19,6 +19,8 @@ export interface AccessRules {
   tailnetHost: string | null;
   /** The login of its owner in Tailscale; null if not known, and then only this computer. */
   owner: string | null;
+  /** How Tailscale publishes the panel; null if not known, and then only `https` counts. */
+  scheme: "http" | "https" | null;
 }
 
 /** The part of a request that is looked at. */
@@ -109,10 +111,11 @@ function isOwner(request: Asked, rules: AccessRules): boolean {
 /**
  * Whether a request is not of the page of another site.
  * @param request - It.
+ * @param scheme - The one of the page of the panel, where the request came from.
  * @returns True also if it says nothing of it, as when an address is typed.
  */
-function isOwnPage(request: Asked): boolean {
-  const own = `http://${onlyValue(request, "host")?.toLowerCase()}`;
+function isOwnPage(request: Asked, scheme: "http" | "https"): boolean {
+  const own = `${scheme}://${onlyValue(request, "host")?.toLowerCase()}`;
 
   return (
     valuesOf(request, "origin").every((origin) => origin === own) &&
@@ -124,16 +127,18 @@ function isOwnPage(request: Asked): boolean {
  * Whether a request may be answered. One that changes something also has to say that it comes
  * from the page of the panel, and to carry JSON.
  * @param request - It.
- * @param rules - The port and who the owner is.
+ * @param rules - The port, who the owner is and how it is published.
  * @returns False in any doubt.
- * @example isAllowed(request, { port: 4790, tailnetHost: null, owner: null })
+ * @example isAllowed(request, { port: 4790, tailnetHost: null, owner: null, scheme: null })
  */
 export function isAllowed(request: Asked, rules: AccessRules): boolean {
-  const isKnown = isLocalHost(request, rules.port)
+  const isLocal = isLocalHost(request, rules.port);
+  const isKnown = isLocal
     ? !namesOf(request).some((name) => PROXY_HEADER.test(name))
     : isOwner(request, rules);
 
-  if (!isKnown || !isOwnPage(request)) return false;
+  const scheme = isLocal ? "http" : (rules.scheme ?? "https");
+  if (!isKnown || !isOwnPage(request, scheme)) return false;
   if (request.method !== "POST") return true;
 
   return (

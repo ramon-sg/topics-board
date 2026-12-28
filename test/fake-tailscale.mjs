@@ -6,6 +6,9 @@ import { STATUS } from "./panel.mjs";
 
 export const HOST = "mac-ana.tail1.ts.net";
 
+/** With HTTPS turned on in the tailnet. */
+export const CERTIFIED = { ...STATUS, CertDomains: [HOST] };
+
 const PROGRAM = `
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 const [state, log, ...args] = process.argv.slice(2);
@@ -20,17 +23,23 @@ let match;
 if (data.down) fail("failed to connect to local Tailscale service; is Tailscale running?");
 else if (what === "status --json") console.log(JSON.stringify(data.status));
 else if (what === "serve status --json") console.log(JSON.stringify(serve));
-else if ((match = /^serve --bg --http (\\d+) (\\d+)$/.exec(what))) {
+else if ((match = /^serve --bg --(https?) (\\d+) (\\d+)$/.exec(what))) {
+  const [, scheme, port, to] = match;
   if (data.refuses) fail(data.refuses);
-  if (!data.forgets) {
-    const [, port, to] = match;
-    (serve.TCP ??= {})[port] = { HTTP: true };
+  if (scheme === data.refusesScheme) fail("no certificate");
+  const kind = scheme.toUpperCase();
+  // NOTE: as the real one: a port does not change of kind.
+  if (serve.TCP?.[port] && !serve.TCP[port][kind]) fail("port is already serving another kind");
+  if (!data.forgets && scheme !== data.forgetsScheme) {
+    (serve.TCP ??= {})[port] = { [kind]: true };
     const web = ((serve.Web ??= {})[host + ":" + port] ??= { Handlers: {} });
     web.Handlers["/"] = { Proxy: "http://127.0.0.1:" + to };
     save();
   }
-} else if ((match = /^serve --http=(\\d+) off$/.exec(what))) {
+} else if ((match = /^serve --(https?)=(\\d+) off$/.exec(what))) {
   if (data.keeps) fail("busy");
+  match.splice(1, 1);
+  if (!serve.TCP?.[match[1]]?.[what.includes("https") ? "HTTPS" : "HTTP"]) fail("error: handler does not exist");
   // NOTE: as the real one: only the name of now, and the port with it.
   if (!serve.Web?.[host + ":" + match[1]]) fail("error: handler does not exist");
   delete serve.TCP[match[1]];

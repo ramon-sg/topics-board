@@ -9,7 +9,14 @@ import { boardFile } from "../dist/config.js";
 import { link } from "../dist/link.js";
 import { qrOf } from "../dist/qr.js";
 import { mac } from "./fake-mac.mjs";
-import { HOST, OTHERS, tailscale, to, web } from "./fake-tailscale.mjs";
+import {
+  CERTIFIED,
+  HOST,
+  OTHERS,
+  tailscale,
+  to,
+  web,
+} from "./fake-tailscale.mjs";
 
 const PORT = 4999;
 const LINK = `http://${HOST}:${PORT}`;
@@ -78,6 +85,33 @@ test("link turns it on, publishes and shows how to use it", async (context) => {
   assert.ok(s.said().includes(qrOf(LINK)));
   assert.match(s.said(), /«Agregar a inicio»/);
   assert.match(s.said(), /no está abierto/);
+  const hints = s.said().match(/^.*certificados HTTPS.*$/gm);
+  assert.equal(hints.length, 1);
+  assert.match(hints[0], /login\.tailscale\.com\/admin\/dns/);
+});
+
+test("with certificates the address and the QR have https, without the hint", async (context) => {
+  const s = setup(context);
+  await s.run();
+  s.set({ status: CERTIFIED });
+
+  assert.equal(await s.run(), 0);
+  const safe = `https://${HOST}:${PORT}`;
+  assert.ok(s.said().includes(`Panel en ${safe}`));
+  assert.ok(s.said().includes(qrOf(safe)));
+  assert.doesNotMatch(s.said(), /certificados HTTPS/);
+  assert.equal(await s.run(true), 0);
+  assert.deepEqual(s.serve(), OTHERS);
+});
+
+test("an https that cannot be is told instead of the hint", async (context) => {
+  const s = setup(context);
+  await s.run();
+  s.set({ status: CERTIFIED, refusesScheme: "https" });
+  assert.equal(await s.run(), 0);
+  assert.ok(s.said().includes(LINK));
+  assert.match(s.said(), /no certificate/);
+  assert.doesNotMatch(s.said(), /admin\/dns/);
 });
 
 test("where a QR cannot be drawn there is only the address", async (context) => {

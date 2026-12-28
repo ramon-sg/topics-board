@@ -239,13 +239,17 @@ Opciones:
     notPanel: (port: number): string =>
       `En el puerto ${port} responde otro programa, no el panel, así que no se publicó. Ciérralo o cambia «port» en board.json.`,
     oldName: (name: string, port: number): string =>
-      `En Tailscale queda el nombre anterior de este equipo, ${name}, en el puerto ${port}. Ya no lleva al panel. Para borrarlo, vuelve a poner ese nombre en Tailscale, corre tailscale serve --http=${port} off, pon el nombre de ahora y corre topics-board link. No uses reset, que quita también lo demás que publicas.`,
+      `En Tailscale queda el nombre anterior de este equipo, ${name}, en el puerto ${port}. Ya no lleva al panel. Para borrarlo, vuelve a poner ese nombre en Tailscale, corre tailscale serve --http=${port} off (o --https=${port}, si se publicaba así), pon el nombre de ahora y corre topics-board link. No uses reset, que quita también lo demás que publicas.`,
     failed: (reason: string): string =>
       `Tailscale no pudo hacerlo${reason && `: ${reason}`}.`,
     notKept: (port: number): string =>
       `Tailscale dijo que sí, pero el panel no quedó publicado en el puerto ${port}. Mira tailscale serve status.`,
     stillThere: (port: number): string =>
       `Tailscale sigue publicando el puerto ${port}. Mira tailscale serve status.`,
+    notSecured: (reason: string): string =>
+      `No se pudo publicar con https, así que sigue con http. ${reason}`,
+    noCertificates:
+      "La dirección usa http. Es más segura con https: activa los certificados HTTPS de Tailscale en https://login.tailscale.com/admin/dns y corre otra vez topics-board link.",
     later:
       "Queda activado: si el panel está abierto, se publicará solo cuando se pueda. Para desactivarlo: topics-board link --off.",
     done: (url: string): string => `Panel en ${url}`,

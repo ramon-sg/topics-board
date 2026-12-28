@@ -80,9 +80,12 @@ export async function panel(context, options = {}) {
   const setTailscale = (data) =>
     writeFileSync(join(s.tmp, "tailscale.json"), JSON.stringify(data));
   setTailscale(status);
+  const setServe = (data) =>
+    writeFileSync(join(s.tmp, "serve.json"), JSON.stringify(data));
+  setServe({});
   s.script(
     "tailscale",
-    `sleep ${tailscaleSeconds}; echo "$@" >> "${s.tmp}/tailscale.log"; cat "${s.tmp}/tailscale.json"`,
+    `sleep ${tailscaleSeconds}; echo "$@" >> "${s.tmp}/tailscale.log"; [ "$1" = serve ] && cat "${s.tmp}/serve.json" || cat "${s.tmp}/tailscale.json"`,
   );
   const find = (name) =>
     name === "tailscale" ? join(s.bin, name) : s.programs.find(name);
@@ -127,6 +130,7 @@ export async function panel(context, options = {}) {
     readFile: () => JSON.parse(readFileSync(file, "utf8")),
     setConfig,
     setTailscale,
+    setServe,
     known,
     log,
     port,

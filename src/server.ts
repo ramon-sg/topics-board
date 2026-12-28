@@ -241,14 +241,21 @@ class Router {
   async #isAllowed(request: IncomingMessage): Promise<boolean> {
     const { port } = this;
     if (isLocalHost(request, port)) {
-      return isAllowed(request, { port, tailnetHost: null, owner: null });
+      const nobody = { tailnetHost: null, owner: null, scheme: null };
+
+      return isAllowed(request, { port, ...nobody });
     }
 
     const known = await this.#owner.current();
-    if (isAllowed(request, { port, ...known })) return true;
-    await this.#owner.look();
+    const scheme = this.link.scheme();
+    if (isAllowed(request, { port, ...known, scheme })) return true;
+    await Promise.all([this.#owner.look(), this.link.look(port)]);
 
-    return isAllowed(request, { port, ...this.#owner.known() });
+    return isAllowed(request, {
+      port,
+      ...this.#owner.known(),
+      scheme: this.link.scheme(),
+    });
   }
 
   /**

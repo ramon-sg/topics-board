@@ -12,11 +12,22 @@ import {
 import { LinkKeeper } from "../dist/link-keeper.js";
 import { config, mac } from "./fake-mac.mjs";
 import { STATUS, until } from "./panel.mjs";
-import { HOST, OTHERS, tailscale, to, web } from "./fake-tailscale.mjs";
+import {
+  CERTIFIED,
+  HOST,
+  OTHERS,
+  tailscale,
+  to,
+  web,
+} from "./fake-tailscale.mjs";
 
 const PORT = 4999;
 const LINK = `http://${HOST}:${PORT}`;
 const PUBLISH = `serve --bg --http ${PORT} ${PORT}`;
+const SAFE_LINK = `https://${HOST}:${PORT}`;
+const SAFE_PUBLISH = `serve --bg --https ${PORT} ${PORT}`;
+const OFF = `serve --http=${PORT} off`;
+const SAFE = web(PORT, to(PORT), { HTTPS: true });
 
 test("it is published once, in its port, and the rest stays", async (context) => {
   const t = tailscale(mac(context));
@@ -30,6 +41,84 @@ test("it is published once, in its port, and the rest stays", async (context) =>
   assert.deepEqual(t.serve(), web(PORT, to(PORT)));
 });
 
+test("with certificates it is published with https, and taken away", async (context) => {
+  const t = tailscale(mac(context));
+  t.set({ status: CERTIFIED });
+
+  assert.equal(await publish(PORT, t.programs), SAFE_LINK);
+  assert.equal(await publish(PORT, t.programs), SAFE_LINK);
+  assert.equal(await linkNow(PORT, t.programs), SAFE_LINK);
+  assert.deepEqual(t.serve(), SAFE);
+
+  assert.equal(await unpublish(PORT, t.programs), "removed");
+  assert.deepEqual(t.serve(), OTHERS);
+  assert.deepEqual(t.changes(), [SAFE_PUBLISH, `serve --https=${PORT} off`]);
+});
+
+for (const CertDomains of [null, [], ["other.tail1.ts.net"], "x", [1]]) {
+  test(`certificates of ${JSON.stringify(CertDomains)} are none of this computer`, async (context) => {
+    const t = tailscale(mac(context));
+    t.set({ status: { ...STATUS, CertDomains } });
+    assert.equal(await publish(PORT, t.programs), LINK);
+  });
+}
+
+test("one with http becomes https once there are certificates, and never goes back", async (context) => {
+  const t = tailscale(mac(context));
+  await publish(PORT, t.programs);
+  t.set({ status: CERTIFIED });
+
+  assert.equal(await publish(PORT, t.programs), SAFE_LINK);
+  assert.deepEqual(t.serve(), SAFE);
+  assert.deepEqual(t.changes(), [PUBLISH, OFF, SAFE_PUBLISH]);
+
+  t.set({ status: STATUS });
+  assert.equal(await publish(PORT, t.programs), SAFE_LINK);
+  assert.equal(t.changes().length, 3);
+});
+
+for (const [name, state] of [
+  ["is refused", { refusesScheme: "https" }],
+  ["does not stay", { forgetsScheme: "https" }],
+]) {
+  test(`an https that ${name} leaves the http there was, and says so`, async (context) => {
+    const t = tailscale(mac(context));
+    await publish(PORT, t.programs);
+    t.set({ status: CERTIFIED, ...state });
+    const told = [];
+
+    const link = await publish(PORT, t.programs, {
+      onNotSecured: (text) => told.push(text),
+    });
+    assert.equal(link, LINK);
+    assert.deepEqual(t.serve(), web(PORT, to(PORT)));
+    assert.equal(told.length, 1);
+    assert.match(told[0], /https/);
+
+    const before = t.changes().length;
+    await publish(PORT, t.programs, { maySecure: false });
+    assert.equal(t.changes().length, before);
+  });
+}
+
+test("one of something else is not changed to https", async (context) => {
+  const t = tailscale(mac(context));
+  const serve = web(PORT, to(3000));
+  t.set({ status: CERTIFIED, serve });
+  await assert.rejects(publish(PORT, t.programs), LinkError);
+  assert.deepEqual([t.changes(), t.serve()], [[], serve]);
+});
+
+test("a Mac that was renamed gets https also over the http of its old name", async (context) => {
+  const t = tailscale(mac(context));
+  t.set({
+    status: CERTIFIED,
+    serve: web(PORT, to(PORT), undefined, "old.tail1.ts.net"),
+  });
+  assert.equal(await publish(PORT, t.programs), SAFE_LINK);
+  assert.deepEqual(await oldNames(PORT, t.programs), ["old.tail1.ts.net"]);
+});
+
 for (const [name, serve, says] of [
   ["another address", web(PORT, to(3000)), /http:\/\/127\.0\.0\.1:3000/],
   [
@@ -38,7 +127,11 @@ for (const [name, serve, says] of [
     /\/x/,
   ],
   ["a text", web(PORT, { "/": { Text: "hola" } }), /«\/»/],
-  ["https", web(PORT, to(PORT), { HTTPS: true }), /HTTPS/],
+  [
+    "another address with https",
+    web(PORT, to(3000), { HTTPS: true }),
+    /127\.0\.0\.1:3000/,
+  ],
   [
     "a tcp forwarder",
     { ...OTHERS, TCP: { [PORT]: { TCPForward: "127.0.0.1:5432" } } },
@@ -314,6 +407,48 @@ test("what has to be taken away waits for the session to come back", async (cont
 
   k.set({ status: STATUS });
   await until(() => k.serve().TCP[PORT] === undefined);
+});
+
+test("the keeper gives https when it can, tries it once and does not go back", async (context) => {
+  const k = keeper(context);
+  k.set({ refusesScheme: "https" });
+  k.kept.start(PORT);
+  await until(() => k.kept.current() === LINK);
+  assert.equal(k.kept.scheme(), "http");
+  k.set({ status: CERTIFIED });
+  await until(() => k.changes().includes(SAFE_PUBLISH));
+  await until(() => k.log.length === 1);
+  const before = k.calls().length;
+  await until(() => k.calls().length > before + 6);
+  assert.equal(k.changes().filter((one) => one === SAFE_PUBLISH).length, 1);
+  assert.equal(k.kept.current(), LINK);
+  assert.equal(k.log.length, 1);
+
+  const other = keeper(context);
+  other.set({ status: CERTIFIED, serve: web(PORT, to(PORT)) });
+  other.kept.start(PORT);
+  await until(() => other.kept.current() === SAFE_LINK);
+  other.set({ status: STATUS });
+  const calls = other.calls().length;
+  await until(() => other.calls().length > calls + 6);
+  assert.equal(other.kept.current(), SAFE_LINK);
+  assert.deepEqual(other.serve(), SAFE);
+
+  // NOTE: what is known of the scheme stays while Tailscale does not answer.
+  other.set({ down: true });
+  await until(() => other.kept.current() === null);
+  assert.equal(other.kept.scheme(), "https");
+});
+
+test("the scheme can be asked for without the settings on", async (context) => {
+  const k = keeper(context);
+  k.set({ serve: web(PORT, to(PORT)) });
+  assert.equal(k.kept.scheme(), null);
+  await k.kept.look(PORT);
+  assert.equal(k.kept.scheme(), "http");
+  const before = k.calls().length;
+  await k.kept.look(PORT);
+  assert.equal(k.calls().length, before);
 });
 
 test("ending leaves it published", async (context) => {

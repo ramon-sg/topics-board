@@ -7,7 +7,9 @@ const RULES = {
   port: 4999,
   tailnetHost: "mac-ana.tail1.ts.net",
   owner: "ana@example.com",
+  scheme: "https",
 };
+const PLAIN = { scheme: "http" };
 const LOCAL = ["Host", "127.0.0.1:4999"];
 const FULL = ["Host", "mac-ana.tail1.ts.net:4999"];
 const SHORT = ["Host", "mac-ana:4999"];
@@ -84,7 +86,41 @@ const GETS = [
   [
     "own Origin in the tailnet",
     true,
+    [FULL, ANA, origin("https://mac-ana.tail1.ts.net:4999")],
+  ],
+  [
+    "own Origin in the tailnet with http",
+    true,
     [FULL, ANA, origin("http://mac-ana.tail1.ts.net:4999")],
+    PLAIN,
+  ],
+  [
+    "http in the tailnet when it is https",
+    false,
+    [FULL, ANA, origin("http://mac-ana.tail1.ts.net:4999")],
+  ],
+  [
+    "http in the tailnet when it is not known",
+    false,
+    [FULL, ANA, origin("http://mac-ana.tail1.ts.net:4999")],
+    { scheme: null },
+  ],
+  [
+    "https in the tailnet when it is not known",
+    true,
+    [FULL, ANA, origin("https://mac-ana.tail1.ts.net:4999")],
+    { scheme: null },
+  ],
+  [
+    "https in the tailnet when it is http",
+    false,
+    [FULL, ANA, origin("https://mac-ana.tail1.ts.net:4999")],
+    PLAIN,
+  ],
+  [
+    "https in the tailnet with another port",
+    false,
+    [FULL, ANA, origin("https://mac-ana.tail1.ts.net")],
   ],
   ["Origin of its other name", false, [["Host", "localhost:4999"], OWN]],
   ["Origin of another site", false, [LOCAL, origin("https://evil.example")]],
@@ -114,6 +150,12 @@ const POSTS = [
     "from the phone",
     true,
     [SHORT, ANA, origin("http://mac-ana:4999"), JSON_TYPE],
+    PLAIN,
+  ],
+  [
+    "from the phone with https",
+    true,
+    [FULL, ANA, origin("https://mac-ana.tail1.ts.net:4999"), JSON_TYPE],
   ],
   ["without Origin", false, [LOCAL, JSON_TYPE]],
   [

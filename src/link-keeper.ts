@@ -4,7 +4,8 @@
  */
 import type { Config } from "./config.js";
 import type { Programs } from "./programs.js";
-import { publish, unpublish } from "./publish.js";
+import { linkNow, publish, unpublish } from "./publish.js";
+import type { Scheme } from "./serve-status.js";
 
 /** How long between tries, in milliseconds. */
 export interface LinkTimes {
@@ -35,6 +36,9 @@ const TIMES: LinkTimes = {
   renewMs: 300_000,
 };
 
+/** How long until it is asked again how the panel is published. */
+const RETRY_MS = 10_000;
+
 /** Publishes the panel and checks that it stays. There is one for the server. */
 export class LinkKeeper {
   readonly #tools: LinkTools;
@@ -42,6 +46,16 @@ export class LinkKeeper {
   readonly #times: LinkTimes;
 
   #link: string | null = null;
+
+  /** The last one that was known, also while Tailscale does not answer. */
+  #scheme: Scheme | null = null;
+
+  /** Whether `https` failed over `http`: it is not tried again, as each try cuts the page. */
+  #isPlain = false;
+
+  #askedAt = -Infinity;
+
+  #asking: Promise<void> | null = null;
 
   #timer: NodeJS.Timeout | undefined;
 
@@ -66,10 +80,60 @@ export class LinkKeeper {
   /**
    * Where the panel is published.
    * @returns Its address; null if it is not, or is not known to be.
-   * @example keeper.current() // "http://mac.tail1.ts.net:4790"
+   * @example keeper.current() // "https://mac.tail1.ts.net:4790"
    */
   current(): string | null {
     return this.#link;
+  }
+
+  /**
+   * How the panel was last seen published, by itself or by the person.
+   * @returns It; null if that is not known.
+   * @example keeper.scheme() // "https"
+   */
+  scheme(): Scheme | null {
+    return this.#scheme;
+  }
+
+  /**
+   * Asks how the panel is published, unless it was just asked. It never throws.
+   * @param port - The one of the panel.
+   * @returns When it is known, or there is nothing to wait for.
+   * @example await keeper.look(4790)
+   */
+  async look(port: number): Promise<void> {
+    if (this.#asking !== null) return this.#asking;
+    if (Date.now() - this.#askedAt < RETRY_MS) return undefined;
+    this.#askedAt = Date.now();
+    this.#asking = this.#ask(port);
+
+    return this.#asking;
+  }
+
+  /**
+   * Asks it. If Tailscale does not answer, what was known stays.
+   * @param port - The one of the panel.
+   */
+  async #ask(port: number): Promise<void> {
+    // NOTE: so it never ends before it is written down as going on, and stays there forever.
+    await Promise.resolve();
+    try {
+      this.#know(await linkNow(port, this.#tools.programs));
+    } catch {
+      // NOTE: the rounds tell of it.
+    } finally {
+      this.#asking = null;
+    }
+  }
+
+  /**
+   * Keeps how it is published.
+   * @param link - Its address; null if it is not published, which says nothing.
+   */
+  #know(link: string | null): void {
+    if (link !== null) {
+      this.#scheme = link.startsWith("https:") ? "https" : "http";
+    }
   }
 
   /**
@@ -127,7 +191,15 @@ export class LinkKeeper {
    * @param port - The one of the panel.
    */
   async #publish(port: number): Promise<void> {
-    const link = await publish(port, this.#tools.programs);
+    const link = await publish(port, this.#tools.programs, {
+      maySecure: !this.#isPlain,
+      onNotSecured: (reason) => {
+        this.#isPlain = true;
+        this.#tools.log(`link: ${reason}`);
+      },
+    });
+
+    this.#know(link);
     // NOTE: `link --off` may have looked just before it was published, and found nothing.
     this.#isLeft = this.#isOn(port) === false;
     if (this.#isLeft) {

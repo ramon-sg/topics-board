@@ -30,8 +30,13 @@ async function turnOn(command: LinkCommand): Promise<void> {
 
   await updateConfig(env, { tailscale: true });
   let address: string;
+  let notSecured: string | null = null;
   try {
-    address = await publish(port, programs);
+    address = await publish(port, programs, {
+      onNotSecured: (reason) => {
+        notSecured = reason;
+      },
+    });
   } catch (error) {
     if (!(error instanceof LinkError)) throw error;
     // NOTE: the setting stays on, so the panel tries again.
@@ -41,6 +46,7 @@ async function turnOn(command: LinkCommand): Promise<void> {
   say(texts.done(address));
   if (canDraw) say(`\n${qrOf(address)}\n`);
   say(texts.howTo);
+  if (address.startsWith("http:")) say(notSecured ?? texts.noCertificates);
   if (!isRunning) say(texts.notRunning);
   await tellOldNames(port, programs, say);
 }

@@ -7,19 +7,38 @@ import { isObject } from "./json.js";
 import { messages } from "./messages.js";
 import type { Programs } from "./programs.js";
 import { run, type Ran } from "./run.js";
+import {
+  holderOf,
+  isReadable,
+  nameIn,
+  oldNamesIn,
+  type Holder,
+  type Scheme,
+} from "./serve-status.js";
 import { identityOf } from "./tailscale.js";
 
 /** The panel cannot be published; the message is for the user. */
 export class LinkError extends Error {}
 
-/** Who holds a port: nobody, the panel, the panel under an older name, or something else. */
-type Holder =
-  { kind: "free" | "panel" | "renamed" } | { kind: "other"; what: string };
-
 const READ_LIMITS = { timeoutMs: 5000, maxBytes: 16_000_000 };
 
 /** For a change: tailscale waits if the tailnet has to allow it first. */
 const CHANGE_LIMITS = { timeoutMs: 15_000, maxBytes: 1_000_000 };
+
+/** How the panel is published. */
+export interface PublishOptions {
+  /** Whether one that has `http` may become `https`; true unless said. */
+  maySecure?: boolean;
+  /** Gets why it stays with `http` when it could not become `https`, for the user. */
+  onNotSecured?: (reason: string) => void;
+}
+
+/** This computer in its tailnet. */
+interface Here {
+  host: string;
+  /** Whether Tailscale gives it certificates, so it can have `https`. */
+  isCertified: boolean;
+}
 
 /** Where tailscale sends to allow publishing. */
 const ALLOW_URL = /https:\/\/login\.tailscale\.com\/\S+/u;
@@ -69,12 +88,12 @@ async function ask(
 }
 
 /**
- * The whole name of this computer in its tailnet.
+ * This computer in its tailnet.
  * @param programs - How to find tailscale.
  * @returns It.
  * @throws LinkError if it is not connected, or has no owner who could get in.
  */
-async function hostOf(programs: Programs): Promise<string> {
+async function hereOf(programs: Programs): Promise<Here> {
   const status = await ask(programs, ["status", "--json"]);
   const state = status.BackendState;
   if (state === "Stopped") throw new LinkError(texts.stopped);
@@ -83,183 +102,15 @@ async function hostOf(programs: Programs): Promise<string> {
   const identity = identityOf(status);
   if (identity === null) throw new LinkError(texts.noOwner);
 
-  return identity.tailnetHost;
-}
+  const { tailnetHost: host } = identity;
+  const { CertDomains: names } = status;
 
-/**
- * The name of this computer, also when it is not connected.
- * @param status - What tailscale says.
- * @returns It, in lower case; empty if it does not say.
- */
-function nameIn(status: Record<string, unknown>): string {
-  const { DNSName: name } = part(status, "Self");
-
-  return typeof name === "string" ? name.toLowerCase().replace(/\.$/u, "") : "";
-}
-
-/**
- * The value of a key that has to be an object.
- * @param data - Where.
- * @param key - Which.
- * @returns It; an empty one if it is not there.
- */
-function part(data: unknown, key: string): Record<string, unknown> {
-  const value = isObject(data) ? data[key] : undefined;
-
-  return isObject(value) ? value : {};
-}
-
-/**
- * Whether a value is a map whose entries are all as they should. One that is not there is.
- * @param value - It.
- * @param isEntry - Whether an entry is right.
- * @returns True if so.
- */
-function isMapOf(value: unknown, isEntry: (one: unknown) => boolean): boolean {
-  return (
-    value === undefined ||
-    value === null ||
-    (isObject(value) && Object.values(value).every((one) => isEntry(one)))
-  );
-}
-
-/**
- * Whether what is said of a port has the form that is known.
- * @param port - It.
- * @returns True if so.
- */
-function isTcp(port: unknown): boolean {
-  if (!isObject(port)) return false;
-  const { HTTP: http, HTTPS: https, TCPForward: to } = port;
-
-  return (
-    ["undefined", "boolean"].includes(typeof http) &&
-    ["undefined", "boolean"].includes(typeof https) &&
-    ["undefined", "string"].includes(typeof to)
-  );
-}
-
-/** What tailscale may say of what is published. */
-const KNOWN = ["TCP", "Web", "Services", "AllowFunnel", "Foreground"];
-
-/**
- * Whether what is published has the form that is known. If not, a port that looks free may
- * not be.
- * @param serve - What tailscale says.
- * @returns True if so.
- */
-function isReadable(serve: unknown): boolean {
-  if (!isObject(serve)) return false;
-  const keys = Object.keys(serve);
-  if (keys.length > 0 && !keys.some((key) => KNOWN.includes(key))) return false;
-
-  return (
-    isMapOf(serve.TCP, isTcp) &&
-    isMapOf(
-      serve.Web,
-      (site) => isObject(site) && isMapOf(site.Handlers, isObject),
-    ) &&
-    isMapOf(serve.AllowFunnel, (value) => typeof value === "boolean") &&
-    isMapOf(serve.Foreground, isReadable)
-  );
-}
-
-/**
- * The entries of an object of `host:port` keys that are of a port.
- * @param data - It.
- * @param port - Which one is looked at.
- * @returns Them.
- */
-function ofPort(
-  data: Record<string, unknown>,
-  port: number,
-): Array<[string, unknown]> {
-  return Object.entries(data).filter(([key]) => key.endsWith(`:${port}`));
-}
-
-/**
- * What a path of a published port leads to, if not to the panel.
- * @param path - It.
- * @param handler - What is said of it.
- * @param port - Which one is looked at.
- * @returns It, for the user; null if it leads to the panel.
- */
-function strangerIn(
-  path: string,
-  handler: unknown,
-  port: number,
-): string | null {
-  const { Proxy: proxy } = isObject(handler) ? handler : {};
-  const own = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
-  const isProxy = typeof proxy === "string";
-  if (path === "/" && isProxy && own.includes(proxy)) return null;
-
-  return isProxy ? proxy : texts.path(path);
-}
-
-/**
- * Who holds a port in what `tailscale serve status --json` gives.
- * @param serve - It, parsed.
- * @param port - Which one is looked at.
- * @param host - The name of this computer.
- * @returns It.
- */
-function holderOf(
-  serve: Record<string, unknown>,
-  port: number,
-  host: string,
-): Holder {
-  /**
-   * Something that is not the panel.
-   * @param what - It, for the user.
-   * @returns The holder.
-   */
-  const other = (what: string): Holder => ({ kind: "other", what });
-  const foreground = Object.values(part(serve, "Foreground"));
-  for (const one of foreground) {
-    const isThere =
-      part(one, "TCP")[port] !== undefined ||
-      ofPort(part(one, "Web"), port).length > 0;
-
-    if (isThere) return other(texts.terminal);
-  }
-
-  const isFunnel = [serve, ...foreground].some((one) =>
-    ofPort(part(one, "AllowFunnel"), port).some(([, value]) => value === true),
-  );
-
-  if (isFunnel) return other("Funnel");
-
-  const tcp = part(serve, "TCP")[port];
-  const sites = ofPort(part(serve, "Web"), port);
-  const { HTTP: http, HTTPS: https, TCPForward: to } = isObject(tcp) ? tcp : {};
-  if (typeof to === "string") return other(to);
-  if (https === true) return other("HTTPS");
-  const paths = sites.flatMap(([, site]) =>
-    Object.entries(part(site, "Handlers")),
-  );
-
-  for (const [path, handler] of paths) {
-    const stranger = strangerIn(path, handler, port);
-    if (stranger !== null) return other(stranger);
-  }
-
-  // NOTE: a name without its port serves nothing: it is left of a Mac that was renamed.
-  if (tcp === undefined) return { kind: "free" };
-  if (http !== true || paths.length === 0) return other(texts.unknownUse);
-
-  return { kind: namesIn(sites).includes(host) ? "panel" : "renamed" };
-}
-
-/**
- * The names of this computer that lead somewhere in a port.
- * @param sites - What is published in it.
- * @returns Them, in lower case.
- */
-function namesIn(sites: Array<[string, unknown]>): string[] {
-  return sites
-    .filter(([, site]) => Object.keys(part(site, "Handlers")).length > 0)
-    .map(([key]) => key.slice(0, key.lastIndexOf(":")).toLowerCase());
+  return {
+    host,
+    isCertified:
+      Array.isArray(names) &&
+      names.some((name) => String(name).toLowerCase() === host),
+  };
 }
 
 /**
@@ -313,43 +164,122 @@ async function change(programs: Programs, args: string[]): Promise<void> {
  * @param programs - How to find tailscale.
  * @returns It; null if it is not.
  * @throws LinkError if tailscale does not answer or is not connected.
- * @example await linkNow(4790, programs) // "http://mac.tail1.ts.net:4790"
+ * @example await linkNow(4790, programs) // "https://mac.tail1.ts.net:4790"
  */
 export async function linkNow(
   port: number,
   programs: Programs,
 ): Promise<string | null> {
-  const host = await hostOf(programs);
-  const { kind } = await look(port, programs, host);
+  const { host } = await hereOf(programs);
+  const holder = await look(port, programs, host);
 
-  return kind === "panel" ? `http://${host}:${port}` : null;
+  return holder.kind === "panel" ? `${holder.scheme}://${host}:${port}` : null;
 }
 
 /**
- * Publishes the panel in the same port it listens on, unless it already is.
+ * Publishes a free port, or one that only has an older name.
  * @param port - Where the panel listens.
  * @param programs - How to find tailscale.
+ * @param host - The name of this computer.
+ * @param scheme - How.
+ * @throws LinkError if it cannot, or tailscale does not confirm it.
+ */
+async function add(
+  port: number,
+  programs: Programs,
+  host: string,
+  scheme: Scheme,
+): Promise<void> {
+  const args = ["serve", "--bg", `--${scheme}`, `${port}`, `${port}`];
+  await change(programs, args);
+  const holder = await look(port, programs, host);
+  if (holder.kind !== "panel" || holder.scheme !== scheme) {
+    throw new LinkError(texts.notKept(port));
+  }
+}
+
+/**
+ * Takes the name of now away from a port of the panel.
+ * @param port - Where the panel listens.
+ * @param programs - How to find tailscale.
+ * @param scheme - How it is published.
+ * @throws LinkError if tailscale does not do it.
+ */
+async function takeAway(
+  port: number,
+  programs: Programs,
+  scheme: Scheme,
+): Promise<void> {
+  await change(programs, ["serve", `--${scheme}=${port}`, "off"]);
+}
+
+/**
+ * Changes the panel from `http` to `https`: a port is only of one kind, so it is taken away
+ * first.
+ * @param port - Where the panel listens.
+ * @param programs - How to find tailscale.
+ * @param host - The name of this computer.
+ * @returns Null if it is done; if not, why, once it is with `http` again.
+ * @throws LinkError if it is not published in any way.
+ */
+async function secure(
+  port: number,
+  programs: Programs,
+  host: string,
+): Promise<string | null> {
+  try {
+    await takeAway(port, programs, "http");
+    await add(port, programs, host, "https");
+
+    return null;
+  } catch (error) {
+    if (!(error instanceof LinkError)) throw error;
+    const holder = await look(port, programs, host);
+    if (holder.kind === "other") {
+      throw new LinkError(texts.used(port, holder.what));
+    }
+
+    // NOTE: it may have done it after all, only too late.
+    if (holder.kind === "panel" && holder.scheme === "https") return null;
+    if (holder.kind !== "panel") await add(port, programs, host, "http");
+
+    return error.message;
+  }
+}
+
+/**
+ * Publishes the panel in the same port it listens on, unless it already is: with `https` if
+ * this computer has certificates. One that has `https` never goes back to `http`.
+ * @param port - Where the panel listens.
+ * @param programs - How to find tailscale.
+ * @param options - What to do with one that has `http`.
  * @returns The address, once tailscale confirms it.
  * @throws LinkError if something else uses the port, which stays as it is, or it cannot.
- * @example await publish(4790, programs) // "http://mac.tail1.ts.net:4790"
+ * @example await publish(4790, programs) // "https://mac.tail1.ts.net:4790"
  */
 export async function publish(
   port: number,
   programs: Programs,
+  options: PublishOptions = {},
 ): Promise<string> {
-  const host = await hostOf(programs);
-  const link = `http://${host}:${port}`;
+  const { maySecure = true, onNotSecured } = options;
+  const { host, isCertified } = await hereOf(programs);
   const holder = await look(port, programs, host);
-  if (holder.kind === "panel") return link;
   if (holder.kind === "other") {
     throw new LinkError(texts.used(port, holder.what));
   }
 
-  await change(programs, ["serve", "--bg", "--http", `${port}`, `${port}`]);
-  const { kind } = await look(port, programs, host);
-  if (kind !== "panel") throw new LinkError(texts.notKept(port));
+  let scheme: Scheme = isCertified ? "https" : "http";
+  // NOTE: what an older name left says the kind of the port.
+  if (holder.kind !== "free") ({ scheme } = holder);
+  if (holder.kind !== "panel") await add(port, programs, host, scheme);
+  if (scheme === "http" && isCertified && maySecure) {
+    const problem = await secure(port, programs, host);
+    if (problem === null) scheme = "https";
+    else onNotSecured?.(texts.notSecured(problem));
+  }
 
-  return link;
+  return `${scheme}://${host}:${port}`;
 }
 
 /**
@@ -368,10 +298,10 @@ export async function unpublish(
 ): Promise<"removed" | "none" | "other" | "renamed"> {
   const host = nameIn(await ask(programs, ["status", "--json"]));
   if (host === "") throw new LinkError(texts.loggedOut);
-  const { kind } = await look(port, programs, host);
-  if (kind === "free") return "none";
-  if (kind !== "panel") return kind;
-  await change(programs, ["serve", `--http=${port}`, "off"]);
+  const holder = await look(port, programs, host);
+  if (holder.kind === "free") return "none";
+  if (holder.kind !== "panel") return holder.kind;
+  await takeAway(port, programs, holder.scheme);
   const after = await look(port, programs, host);
   if (after.kind !== "free") throw new LinkError(texts.stillThere(port));
 
@@ -391,12 +321,6 @@ export async function oldNames(
   programs: Programs,
 ): Promise<string[]> {
   const host = nameIn(await ask(programs, ["status", "--json"]));
-  const sites = ofPort(part(await published(programs), "Web"), port);
-  const own = sites.filter(([, site]) =>
-    Object.entries(part(site, "Handlers")).every(
-      ([path, handler]) => strangerIn(path, handler, port) === null,
-    ),
-  );
 
-  return namesIn(own).filter((name) => host !== "" && name !== host);
+  return oldNamesIn(await published(programs), port, host);
 }

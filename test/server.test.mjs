@@ -88,6 +88,32 @@ test("a POST needs its own Origin and to be JSON", async (context) => {
   assert.deepEqual([p.known.reads, p.log], [0, []]);
 });
 
+for (const scheme of ["http", "https"]) {
+  test(`from the phone it needs the Origin with ${scheme} if it is published so`, async (context) => {
+    const p = await panel(context);
+    const name = `mac-ana.tail1.ts.net:${p.port}`;
+    p.setServe({
+      TCP: { [p.port]: { [scheme.toUpperCase()]: true } },
+      Web: {
+        [name]: {
+          Handlers: { "/": { Proxy: `http://127.0.0.1:${p.port}` } },
+        },
+      },
+    });
+    const ask = async (from) =>
+      p.raw(
+        "POST /api/refresh",
+        [`Host: ${name}`, ANA, `Origin: ${from}://${name}`, p.json].concat(
+          "Content-Length: 2",
+        ),
+        "{}",
+      );
+    const other = scheme === "http" ? "https" : "http";
+    assert.equal((await ask(scheme)).status, 200);
+    assert.equal((await ask(other)).status, 403);
+  });
+}
+
 test("a body over 1 KB is refused, said or not", async (context) => {
   const p = await panel(context);
   const headers = [p.local, p.own, p.json];
