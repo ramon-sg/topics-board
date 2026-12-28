@@ -120,6 +120,28 @@ describe("placeOf", () => {
     assert.deepEqual(placeOf(saved, [main]), main);
   });
 
+  test("one bigger than the display that holds it fits there", () => {
+    const wide = { x: 1500, y: 50, width: 3000, height: 700 };
+    const tall = { x: 100, y: 60, width: 900, height: 2000 };
+
+    assert.deepEqual(placeOf(wide, [main, side]), {
+      ...wide,
+      x: 1440,
+      width: 1920,
+    });
+    assert.deepEqual(placeOf(tall, [main, side]), {
+      ...tall,
+      y: 25,
+      height: 875,
+    });
+  });
+
+  test("the display that holds it is the one with most of it", () => {
+    const saved = { x: 1300, y: 25, width: 1700, height: 875 };
+
+    assert.deepEqual(placeOf(saved, [main, side]), saved);
+  });
+
   test("one whose bar cannot be reached goes back", () => {
     const above = { x: 100, y: -600, width: 900, height: 700 };
     const sliver = { x: 1430, y: 100, width: 900, height: 700 };
@@ -236,15 +258,20 @@ describe("startService", () => {
   });
 });
 
+const EVENTS = "/api/events?quiet=1";
+
 // A false panel that counts what it is asked.
 async function panel(context, port = 0) {
   const asked = [];
   const streams = new Set();
-  const state = { health: '{"ok":true,"version":"0.1.0"}', events: 200 };
+  const state = {
+    health: '{"ok":true,"name":"topics-board","version":"0.1.0"}',
+    events: 200,
+  };
   const server = createServer((request, response) => {
     asked.push(request.url);
     if (request.url === "/api/health") response.end(state.health);
-    else if (request.url === "/api/events" && state.events === 200) {
+    else if (request.url === EVENTS && state.events === 200) {
       response.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
       });
@@ -273,6 +300,9 @@ async function panel(context, port = 0) {
     write(text) {
       for (const one of streams) one.write(text);
     },
+    cut() {
+      for (const one of streams) one.destroy();
+    },
   };
 }
 
@@ -300,6 +330,7 @@ function watch(context, port, times = {}) {
   context.after(() => watched.stop());
   return {
     events,
+    watched,
     async until(...wanted) {
       const text = JSON.stringify(wanted);
       for (let turn = 0; turn < 300; turn += 1) {
@@ -326,7 +357,7 @@ describe("Watch", () => {
     server.write(board("working"));
     await seen.until("waiting", 0);
 
-    assert.deepEqual(server.asked, ["/api/health", "/api/events"]);
+    assert.deepEqual(server.asked, ["/api/health", EVENTS]);
   });
 
   test("a board it does not understand changes nothing", async (context) => {
@@ -373,13 +404,42 @@ describe("Watch", () => {
     assert.ok(server.asked.filter((url) => url === "/api/health").length > 1);
   });
 
-  test("something else in that port is not the panel", async (context) => {
-    const server = await panel(context);
-    server.state.health = "<h1>Hola</h1>";
-    const seen = watch(context, () => server.port);
-    await seen.until("down", "other");
+  for (const health of [
+    "<h1>Hola</h1>",
+    '{"ok":true,"version":"0.1.0"}',
+    '{"ok":true,"name":"otro","version":"0.1.0"}',
+    "null",
+  ]) {
+    test(`${health} in that port is not the panel`, async (context) => {
+      const server = await panel(context);
+      server.state.health = health;
+      const seen = watch(context, () => server.port);
+      await seen.until("down", "other");
 
-    assert.ok(!server.asked.includes("/api/events"));
+      assert.ok(!server.asked.includes(EVENTS));
+    });
+  }
+
+  test("the count clears when the panel stops letting listen", async (context) => {
+    const server = await panel(context);
+    const seen = watch(context, () => server.port);
+    await server.listened();
+    server.write(board("yours"));
+    await seen.until("waiting", 1);
+    server.state.events = 503;
+    server.cut();
+    await seen.until("waiting", 0);
+  });
+
+  test("it can be told to look later", async (context) => {
+    const server = await panel(context);
+    const seen = watch(context, () => server.port);
+    await server.listened();
+    seen.events.length = 0;
+    seen.watched.start(150);
+    await pause(60);
+    assert.deepEqual(seen.events, []);
+    await seen.until("up", server.port);
   });
 
   test("with too many windows the panel is still there", async (context) => {

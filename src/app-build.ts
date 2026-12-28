@@ -11,6 +11,7 @@ import {
   readFileSync,
   renameSync,
   statfsSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { release } from "node:os";
@@ -121,10 +122,10 @@ class Builder {
       platform: process.platform,
       release: release(),
       arch: async () => this.#arch(),
-      freeBytes: (folder) => {
+      disk: (folder) => {
         const { bavail, bsize } = statfsSync(folder);
 
-        return bavail * bsize;
+        return { id: statSync(folder).dev, free: bavail * bsize };
       },
       isOnline: async () => this.#isOnline(),
       programs: async () => {

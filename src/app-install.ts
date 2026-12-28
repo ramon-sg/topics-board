@@ -4,11 +4,13 @@
  * app with that name that is not ours is never touched.
  */
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -41,8 +43,8 @@ export interface AppTools {
   release: string;
   /** The processor, also if this runs under Rosetta; null for any other. */
   arch: () => Promise<MacArch | null>;
-  /** What is free in the disk of a folder. */
-  freeBytes: (folder: string) => number;
+  /** The disk of a folder, and how many bytes are free there. */
+  disk: (folder: string) => { id: number; free: number };
   isOnline: () => Promise<boolean>;
   /** The paths of the programs that run. */
   programs: () => Promise<string[]>;
@@ -121,51 +123,103 @@ function placeOf(tools: AppTools): string {
 async function assertFree(app: string, tools: AppTools): Promise<void> {
   if (!isThere(app)) return;
   if (!isOurs(app)) throw new AppError(messages.app.foreign(app));
+  // NOTE: with a link on the way, it is listed by the path it was opened with or by its real one.
+  const places = [app, realpathSync(app)];
   const programs = await tools.programs();
-  if (programs.some((program) => program.startsWith(`${app}/`))) {
+  if (
+    programs.some((program) =>
+      places.some((place) => program.startsWith(`${place}/`)),
+    )
+  ) {
     throw new AppError(messages.app.open);
   }
 }
 
 /**
+ * Makes sure that this is a Mac.
+ * @param tools - Of this computer.
+ * @throws AppError if not.
+ */
+function assertMac(tools: AppTools): void {
+  if (tools.platform !== "darwin") throw new AppError(messages.app.onlyMac);
+}
+
+/**
  * Makes sure that the app can be made here.
+ * @param app - Where it goes.
+ * @param cache - Where it is made.
  * @param tools - Of this computer.
  * @returns For which processor.
  * @throws AppError if it cannot, saying why.
  */
-async function assertAble(tools: AppTools): Promise<MacArch> {
-  const { onlyMac, oldSystem, badArch, noSpace, offline } = messages.app;
-  if (tools.platform !== "darwin") throw new AppError(onlyMac);
+async function assertAble(
+  app: string,
+  cache: string,
+  tools: AppTools,
+): Promise<MacArch> {
+  const { oldSystem, badArch, noSpace, otherDisk, offline } = messages.app;
   if (Number.parseInt(tools.release, 10) < OLDEST.darwin) {
     throw new AppError(oldSystem(OLDEST.macos));
   }
 
   const arch = await tools.arch();
   if (arch === null) throw new AppError(badArch);
-  if (tools.freeBytes(homeOf(tools.env)) < NEEDED_GB * GB) {
-    throw new AppError(noSpace(NEEDED_GB));
+  const folder = dirname(app);
+  const { id, free } = tools.disk(cache);
+  if (id !== tools.disk(existsSync(folder) ? folder : dirname(folder)).id) {
+    throw new AppError(otherDisk);
   }
 
+  if (free < NEEDED_GB * GB) throw new AppError(noSpace(NEEDED_GB));
   if (!(await tools.isOnline())) throw new AppError(offline);
 
   return arch;
 }
 
 /**
- * Deletes what builds that were interrupted left, unless it has an app that was there before.
- * @param cache - The folder with them.
+ * Deletes a folder of a build if it can. What stays is looked at again the next time.
+ * @param folder - It.
  */
-function deleteLeftovers(cache: string): void {
-  for (const name of readdirSync(cache)) {
-    const path = join(cache, name);
-    const age = Date.now() - lstatSync(path).mtimeMs;
-    if (
-      name.startsWith(PREFIX) &&
-      age > LEFTOVER_MS &&
-      !isThere(join(path, ASIDE))
-    ) {
-      rmSync(path, { recursive: true, force: true });
-    }
+function discard(folder: string): void {
+  try {
+    rmSync(folder, { recursive: true, force: true });
+  } catch {
+    // NOTE: something in it does not let itself be deleted. The app is well without that.
+  }
+}
+
+/**
+ * Cleans what builds that were interrupted left. If one was cut between taking the older app
+ * away and putting the new one, the older one goes back.
+ * @param app - The place of the app.
+ * @param cache - The folder with the builds.
+ * @param tools - Of this computer.
+ */
+async function recover(
+  app: string,
+  cache: string,
+  tools: AppTools,
+): Promise<void> {
+  const builds = readdirSync(cache).filter((name) => name.startsWith(PREFIX));
+  const kept = builds.filter((name) => isThere(join(cache, name, ASIDE)));
+  for (const name of builds) {
+    const age = Date.now() - lstatSync(join(cache, name)).mtimeMs;
+    if (!kept.includes(name) && age > LEFTOVER_MS) discard(join(cache, name));
+  }
+
+  const older = kept.find((name) => isOurs(join(cache, name, ASIDE)));
+  if (
+    !isThere(app) &&
+    older !== undefined &&
+    (await tools.isSigned(join(cache, older, ASIDE)))
+  ) {
+    mkdirSync(dirname(app), { recursive: true });
+    tools.rename(join(cache, older, ASIDE), app);
+    discard(join(cache, older));
+  }
+
+  if (kept.length > 0 && isOurs(app) && (await tools.isSigned(app))) {
+    for (const name of kept) discard(join(cache, name));
   }
 }
 
@@ -201,8 +255,6 @@ function replace(
 
     throw new AppError(reason);
   }
-
-  rmSync(aside, { recursive: true, force: true });
 }
 
 /**
@@ -241,12 +293,13 @@ export async function installApp(tools: AppTools): Promise<number> {
   return told(
     tools,
     async () => {
-      const arch = await assertAble(tools);
+      assertMac(tools);
       const app = placeOf(tools);
-      await assertFree(app, tools);
       const cache = cacheFolder(tools.env, "app");
       if (!isSafeCache(cache)) throw new AppError(messages.app.unsafeCache);
-      deleteLeftovers(cache);
+      await recover(app, cache, tools);
+      await assertFree(app, tools);
+      const arch = await assertAble(app, cache, tools);
 
       const folder = mkdtempSync(join(cache, PREFIX));
       try {
@@ -260,9 +313,8 @@ export async function installApp(tools: AppTools): Promise<number> {
         await assertFree(app, tools);
         replace(built.app, app, folder, tools);
       } finally {
-        if (!isThere(join(folder, ASIDE))) {
-          rmSync(folder, { recursive: true, force: true });
-        }
+        // NOTE: without an app in its place, the older one is only here.
+        if (isThere(app) || !isThere(join(folder, ASIDE))) discard(folder);
       }
 
       const { installed } = messages.app;
@@ -282,9 +334,14 @@ export async function removeApp(tools: AppTools): Promise<number> {
   return told(
     tools,
     async () => {
-      const { onlyMac, removed, notInstalled } = messages.app;
-      if (tools.platform !== "darwin") throw new AppError(onlyMac);
+      const { removed, notInstalled } = messages.app;
+      assertMac(tools);
       const app = placeOf(tools);
+      const cache = cacheFolder(tools.env, "app");
+      if (existsSync(cache) && isSafeCache(cache)) {
+        await recover(app, cache, tools);
+      }
+
       await assertFree(app, tools);
       const data = join(
         homeOf(tools.env),

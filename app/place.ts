@@ -72,22 +72,49 @@ function isReachable(place: Place, area: Place): boolean {
 }
 
 /**
+ * How much of a window is on a display.
+ * @param place - The window.
+ * @param area - The part of the display that windows can use.
+ * @returns It, as an area.
+ */
+function overlap(place: Place, area: Place): number {
+  const wide =
+    Math.min(place.x + place.width, area.x + area.width) -
+    Math.max(place.x, area.x);
+
+  const tall =
+    Math.min(place.y + place.height, area.y + area.height) -
+    Math.max(place.y, area.y);
+
+  return Math.max(0, wide) * Math.max(0, tall);
+}
+
+/**
  * Where the window goes.
  * @param saved - Where it was; null the first time.
  * @param areas - What windows can use of each display, first the main one.
- * @returns That same place if it can be reached. If not, the middle of the main display, with
- *   the size it had if it fits.
+ * @returns That same place if it can be reached, not larger than the display that has most of
+ *   it. If not, the middle of the main display, with the size it had if it fits.
  * @example placeOf(null, [{ x: 0, y: 25, width: 1440, height: 875 }])
  */
 export function placeOf(
   saved: Place | null,
   areas: readonly [Place, ...Place[]],
 ): Place {
+  const [main] = areas;
   if (saved !== null && areas.some((area) => isReachable(saved, area))) {
-    return saved;
+    const holder = areas.reduce((best, area) =>
+      overlap(saved, area) > overlap(saved, best) ? area : best,
+    );
+
+    return {
+      x: saved.width > holder.width ? holder.x : saved.x,
+      y: saved.height > holder.height ? holder.y : saved.y,
+      width: Math.min(saved.width, holder.width),
+      height: Math.min(saved.height, holder.height),
+    };
   }
 
-  const [main] = areas;
   const width = Math.min((saved ?? FIRST).width, main.width);
   const height = Math.min((saved ?? FIRST).height, main.height);
 

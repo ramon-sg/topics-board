@@ -3,6 +3,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -44,7 +45,7 @@ function mac(context, changes = {}) {
     platform: "darwin",
     release: "25.6.0",
     arch: async () => "arm64",
-    freeBytes: () => 50_000_000_000,
+    disk: () => ({ id: 1, free: 50_000_000_000 }),
     isOnline: async () => true,
     programs: async () => [],
     build: async ({ folder }) => {
@@ -99,7 +100,17 @@ describe("app install", () => {
     ["another system", { platform: "linux" }, /solo .*Mac/],
     ["an old macOS", { release: "20.6.0" }, /macOS 1\d/],
     ["an unknown processor", { arch: async () => null }, /procesador/],
-    ["no space", { freeBytes: () => 1_000_000 }, /espacio/],
+    ["no space", { disk: () => ({ id: 1, free: 1_000_000 }) }, /espacio/],
+    [
+      "~/Applications in another disk",
+      {
+        disk: (folder) => ({
+          id: folder.includes(".cache") ? 1 : 2,
+          free: 50_000_000_000,
+        }),
+      },
+      /otro disco/,
+    ],
     ["no network", { isOnline: async () => false }, /conexión/],
   ]) {
     test(`with ${what} it says so before building`, async (context) => {
@@ -244,18 +255,112 @@ describe("app install", () => {
     assert.equal(readFileSync(join(before, "mark"), "utf8"), "old");
   });
 
-  test("deletes what an interrupted build left, not what is recent nor an app kept aside", async (context) => {
+  test("deletes what an interrupted build left, not what is recent", async (context) => {
     const s = mac(context);
     const old = new Date(Date.now() - 86_400_000);
-    for (const name of ["build-old", "build-new", "build-kept"]) {
+    for (const name of ["build-old", "build-new"]) {
       mkdirSync(join(s.cache, name), { recursive: true });
     }
-    bundle(join(s.cache, "build-kept", "before.app"), OURS, "old");
     utimesSync(join(s.cache, "build-old"), old, old);
-    utimesSync(join(s.cache, "build-kept"), old, old);
 
     assert.equal(await installApp(s.tools), 0);
-    assert.deepEqual(s.left().sort(), ["build-kept", "build-new"]);
+    assert.deepEqual(s.left(), ["build-new"]);
+  });
+
+  const leftover = (s, id = OURS) =>
+    bundle(join(s.cache, "build-cut", "before.app"), id, "before");
+
+  test("a replacement cut in the middle is undone first", async (context) => {
+    const s = mac(context, { isOnline: async () => true });
+    leftover(s);
+    s.tools.build = async () => {
+      assert.equal(s.mark(), "before");
+      return { problem: "No." };
+    };
+
+    assert.equal(await installApp(s.tools), 1);
+    assert.equal(s.mark(), "before");
+    assert.deepEqual(s.left(), []);
+  });
+
+  test("and so it is without network", async (context) => {
+    const s = mac(context, { isOnline: async () => false });
+    leftover(s);
+
+    assert.equal(await installApp(s.tools), 1);
+    assert.equal(s.mark(), "before");
+  });
+
+  test("one kept aside goes once there is a good one in its place", async (context) => {
+    const s = mac(context);
+    bundle(s.app, OURS, "old");
+    leftover(s);
+
+    assert.equal(await installApp(s.tools), 0);
+    assert.equal(s.mark(), "new");
+    assert.deepEqual(s.left(), []);
+  });
+
+  test("one kept aside stays while the one in its place is not good", async (context) => {
+    const s = mac(context, { isSigned: async () => false });
+    bundle(s.app, OURS, "old");
+    leftover(s);
+
+    assert.equal(await installApp(s.tools), 1);
+    assert.deepEqual(s.left(), ["build-cut"]);
+  });
+
+  test("one kept aside that is damaged is not put back", async (context) => {
+    const s = mac(context, {
+      isOnline: async () => false,
+      isSigned: async () => false,
+    });
+    leftover(s);
+
+    assert.equal(await installApp(s.tools), 1);
+    assert.ok(!existsSync(s.app));
+    assert.deepEqual(s.left(), ["build-cut"]);
+  });
+
+  test("what is kept aside and is not ours is not put anywhere", async (context) => {
+    const s = mac(context, { isOnline: async () => false });
+    leftover(s, "com.ejemplo.otra");
+
+    assert.equal(await installApp(s.tools), 1);
+    assert.ok(!existsSync(s.app));
+  });
+
+  test("an older one that cannot be deleted does not spoil the install", async (context) => {
+    const s = mac(context);
+    bundle(s.app, OURS, "old");
+    const locked = join(s.app, "Contents", "locked");
+    mkdirSync(locked);
+    writeFileSync(join(locked, "x"), "");
+    chmodSync(locked, 0o500);
+    const code = await installApp(s.tools);
+    for (const name of s.left()) {
+      const path = join(s.cache, name, "before.app", "Contents", "locked");
+      if (existsSync(path)) chmodSync(path, 0o700);
+    }
+
+    assert.equal(code, 0);
+    assert.equal(s.mark(), "new");
+    assert.doesNotMatch(s.text(), /No se instaló/);
+  });
+
+  test("ours is open also if it was opened by its real path", async (context) => {
+    const s = mac(context);
+    const real = join(s.home, "disk");
+    mkdirSync(real);
+    symlinkSync(real, join(s.home, "Applications"));
+    bundle(s.app, OURS, "old");
+    s.tools.programs = async () => [
+      join(real, "Topics Board.app", "Contents", "MacOS", "Topics Board"),
+    ];
+
+    assert.equal(await installApp(s.tools), 1);
+    assert.match(s.text(), /Ciérrala/);
+    assert.equal(s.mark(), "old");
   });
 });
 
@@ -271,6 +376,15 @@ describe("app remove", () => {
     assert.equal(await removeApp(s.tools), 0);
     assert.deepEqual(readdirSync(join(s.home, "Applications")), ["Otra.app"]);
     assert.deepEqual(readdirSync(support), ["Otra"]);
+    assert.deepEqual(s.left(), []);
+  });
+
+  test("also takes away one that was kept aside", async (context) => {
+    const s = mac(context);
+    bundle(join(s.cache, "build-cut", "before.app"), OURS, "before");
+
+    assert.equal(await removeApp(s.tools), 0);
+    assert.ok(!existsSync(s.app));
     assert.deepEqual(s.left(), []);
   });
 

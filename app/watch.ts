@@ -1,7 +1,7 @@
 /**
  * @file Follows the panel: whether it answers and how many topics wait for the person. It
- * listens to the notices, as the page does. A `GET /api/board` would make the server read
- * GitHub each time; with the page open, one more that listens makes it read nothing else.
+ * listens to the notices, as the page does, but quietly: with the window hidden the server
+ * reads little. A `GET /api/board` would make it read GitHub each time.
  */
 import { get, type IncomingMessage } from "node:http";
 import type { Trouble } from "./offline.js";
@@ -39,6 +39,9 @@ const TIMES: WatchTimes = {
 const DATA = "data: ";
 
 const ADDRESS = "127.0.0.1";
+
+/** What the panel calls itself. */
+const NAME = "topics-board";
 
 const OK = 200;
 
@@ -115,12 +118,15 @@ export class Watch {
     this.#times = times;
   }
 
-  /** Looks for the panel now, whatever was known of it. */
-  start(): void {
+  /**
+   * Looks for the panel from the start, whatever was known of it.
+   * @param delayMs - After how long.
+   */
+  start(delayMs = 0): void {
     this.stop();
     this.#isUp = false;
     this.#misses = 0;
-    void this.#look();
+    this.#lookLater(delayMs);
   }
 
   /** Lets go of the panel and of any try to come. */
@@ -196,9 +202,9 @@ export class Watch {
 
       const text = await response.text();
       try {
-        const { ok, version } = JSON.parse(text) as Record<string, unknown>;
+        const { ok, name } = JSON.parse(text) as Record<string, unknown>;
 
-        return ok === true && typeof version === "string" ? "panel" : "other";
+        return ok === true && name === NAME ? "panel" : "other";
       } catch {
         return "other";
       }
@@ -229,7 +235,7 @@ export class Watch {
       {
         host: ADDRESS,
         port,
-        path: "/api/events",
+        path: "/api/events?quiet=1",
         agent: false,
         timeout: silenceMs,
       },
@@ -243,6 +249,8 @@ export class Watch {
         ) {
           this.#read(response, turn);
         } else {
+          // NOTE: nobody tells how many wait now, and an old number would be wrong.
+          this.#events.waiting(0);
           end(busyMs);
         }
       },

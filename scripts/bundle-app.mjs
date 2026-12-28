@@ -38,7 +38,7 @@ await Promise.all([
   }),
   build({
     absWorkingDir: ROOT,
-    entryPoints: ["links", "offline", "place", "service", "watch"].map(
+    entryPoints: ["links", "offline", "place", "service", "stage", "watch"].map(
       (name) => `app/${name}.ts`,
     ),
     outdir: "dist/app",

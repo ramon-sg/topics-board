@@ -168,6 +168,8 @@ Opciones:
     badArch: "No hay una app para el procesador de este equipo.",
     noSpace: (needed: number): string =>
       `Falta espacio en el disco: armar la app necesita ${needed} GB libres.`,
+    otherDisk:
+      "Tu carpeta ~/Applications está en otro disco que ~/.cache, y la app no se puede cambiar de una vez. Pon XDG_CACHE_HOME en ese disco y vuelve a intentar.",
     offline:
       "No hay conexión con registry.npmjs.org, que hace falta para armar la app. Revísala y vuelve a intentar.",
     noNode: (oldest: string): string =>

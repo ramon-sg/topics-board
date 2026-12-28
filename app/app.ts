@@ -18,18 +18,12 @@ import {
   type WebContents,
 } from "electron";
 import { readConfig } from "../src/config.js";
-import {
-  externalTarget,
-  isOffline,
-  isOwnUrl,
-  isStart,
-  OFFLINE_HOST,
-  SCHEME,
-} from "./links.js";
+import { externalTarget, isStart, OFFLINE_HOST, SCHEME } from "./links.js";
 import { menuOf } from "./menu.js";
 import { OFFLINE_POLICY, offlinePage, type Trouble } from "./offline.js";
 import { placeOf, savedPlace, SMALLEST } from "./place.js";
 import { startService } from "./service.js";
+import { Stage } from "./stage.js";
 import { texts } from "./texts.js";
 import { Watch } from "./watch.js";
 
@@ -41,9 +35,6 @@ const COPY = "clipboard-sanitized-write";
 
 /** The colors of the page, for the moment before it shows. */
 const BACKGROUND = { light: "#2145c4", dark: "#0d1846" };
-
-/** How long the panel is waited for after starting it. */
-const START_MS = 25_000;
 
 /** How long the window stays still before its place is saved. */
 const SETTLE_MS = 500;
@@ -73,16 +64,7 @@ class Panel {
 
   readonly #placeFile = join(app.getPath("userData"), "window.json");
 
-  /** The port of the panel; 0 before it is known, which is of no address. */
-  #port = 0;
-
-  /** What the app's own page tells; null while the window has the panel. */
-  #trouble: Trouble | null = null;
-
-  #isLoaded = false;
-
-  /** Until when the panel is given to start. */
-  #startsUntil = 0;
+  readonly #stage: Stage;
 
   #isQuitting = false;
 
@@ -118,13 +100,27 @@ class Panel {
     if (isVisible) this.#window.once("ready-to-show", () => this.show());
     this.#followWindow();
     this.#guard(this.#window.webContents);
-    serveOwnPage(this.#window.webContents.session, () => this.#trouble);
     this.#watch = new Watch(() => readConfig(process.env).port, {
-      up: (port) => this.#up(port),
-      down: (trouble) => this.#down(trouble),
-      waiting: (count) => app.setBadgeCount(count),
+      up: (port) => this.#stage.up(port),
+      down: (trouble) => this.#stage.down(trouble),
+      waiting: (count) => this.#stage.waiting(count),
     });
 
+    this.#stage = new Stage({
+      load: (url) => this.#load(url),
+      badge: (count) => app.setBadgeCount(count),
+      look: (ms) => this.#watch.start(ms),
+      launch: () => void this.#launch(),
+      after: (ms, run) => {
+        const timer = setTimeout(run, ms);
+
+        return () => clearTimeout(timer);
+      },
+      now: () => performance.now(),
+    });
+
+    const { session: own } = this.#window.webContents;
+    serveOwnPage(own, () => this.#stage.trouble);
     this.#watch.start();
   }
 
@@ -148,7 +144,7 @@ class Panel {
    * @returns True if it is of the panel.
    */
   isOwn(url: string): boolean {
-    return isOwnUrl(url, this.#port);
+    return this.#stage.isOwn(url);
   }
 
   /**
@@ -210,7 +206,7 @@ class Panel {
       const { url, isMainFrame } = event;
       if (isMainFrame && this.isOwn(url)) return;
       event.preventDefault();
-      if (isMainFrame && isStart(url, contents.getURL())) void this.#start();
+      if (isMainFrame && isStart(url, contents.getURL())) this.#stage.start();
       else if (isMainFrame) openOutside(url);
     });
 
@@ -225,81 +221,20 @@ class Panel {
     });
 
     contents.on("will-attach-webview", (event) => event.preventDefault());
-    contents.on("render-process-gone", (_event, { reason }) => {
-      if (reason !== "clean-exit") this.#again();
-    });
-
+    contents.on("did-navigate", (_event, url) => this.#stage.navigated(url));
     contents.on("did-fail-load", (_event, ...[code, , url, isMainFrame]) => {
-      if (isMainFrame && code !== REPLACED && !isOffline(url)) this.#again();
+      if (isMainFrame && code !== REPLACED) this.#stage.failed(url);
+    });
+
+    contents.on("render-process-gone", (_event, { reason }) => {
+      if (reason !== "clean-exit") this.#stage.crashed();
     });
   }
 
-  /** Looks for the panel again and loads it, after its page was lost. */
-  #again(): void {
-    this.#isLoaded = false;
-    this.#tell({ why: "down" });
-    this.#watch.start();
-  }
-
-  /**
-   * Shows the panel.
-   * @param port - Where it is.
-   */
-  #up(port: number): void {
-    if (this.#isLoaded && this.#port === port) return;
-    this.#port = port;
-    this.#isLoaded = true;
-    this.#trouble = null;
-    this.#startsUntil = 0;
-    this.#load(`http://127.0.0.1:${port}/`);
-  }
-
-  /**
-   * Tells that there is no panel. What was told of a try to start it stays.
-   * @param trouble - Why.
-   */
-  #down(trouble: Trouble): void {
-    this.#isLoaded = false;
-    app.setBadgeCount(0);
-    if (trouble.why !== "down") {
-      this.#tell(trouble);
-
-      return;
-    }
-
-    const told = this.#trouble?.why;
-    if (told === "no-service" || told === "failed") return;
-    if (told === "starting") {
-      if (Date.now() > this.#startsUntil) this.#tell({ why: "failed" });
-
-      return;
-    }
-
-    this.#tell(trouble);
-  }
-
-  /** Starts the panel, as asked from the app's own page. */
-  async #start(): Promise<void> {
-    if (this.#trouble?.why === "starting") return;
-    this.#startsUntil = Date.now() + START_MS;
-    this.#tell({ why: "starting" });
-    const why = await startService({
-      home: homedir(),
-      uid: process.getuid?.() ?? 0,
-    });
-
-    // NOTE: the panel may have answered meanwhile.
-    if (!this.#isLoaded && why !== "starting") this.#tell({ why });
-  }
-
-  /**
-   * Shows the app's own page.
-   * @param trouble - What it tells. The same again changes nothing.
-   */
-  #tell(trouble: Trouble): void {
-    if (JSON.stringify(trouble) === JSON.stringify(this.#trouble)) return;
-    this.#trouble = trouble;
-    this.#load(`${SCHEME}://${OFFLINE_HOST}/?why=${trouble.why}`);
+  /** Asks for the panel to start and tells what came of it. */
+  async #launch(): Promise<void> {
+    const uid = process.getuid?.() ?? 0;
+    this.#stage.launched(await startService({ home: homedir(), uid }));
   }
 
   /**
@@ -328,7 +263,7 @@ function openOutside(url: string): void {
  * @param own - The session of the window.
  * @param troubleOf - What the page has to tell now.
  */
-function serveOwnPage(own: Session, troubleOf: () => Trouble | null): void {
+function serveOwnPage(own: Session, troubleOf: () => Trouble): void {
   const template = readFileSync(join(__dirname, "offline.html"), "utf8");
   own.protocol.handle(SCHEME, (request) => {
     const { host, pathname } = new URL(request.url);
@@ -338,7 +273,7 @@ function serveOwnPage(own: Session, troubleOf: () => Trouble | null): void {
     };
 
     if (host === OFFLINE_HOST && pathname === "/") {
-      const page = offlinePage(template, troubleOf() ?? { why: "down" });
+      const page = offlinePage(template, troubleOf());
 
       return new Response(page, {
         headers: { ...headers, "Content-Type": HTML },
