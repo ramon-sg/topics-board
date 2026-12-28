@@ -36,6 +36,21 @@ test("gives the folder and the parent of each process", async (context) => {
   );
 });
 
+test("one that ended and nobody collected is not there", async (context) => {
+  const s = sandbox(context);
+  const parent = spawn("/bin/sh", ["-c", "true & echo $!; exec sleep 30"], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  context.after(() => parent.kill("SIGKILL"));
+  const [said] = await once(parent.stdout, "data");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+
+  const all = await systemProcesses({ ...s.programs, find: () => lsof }).list();
+
+  assert.ok(all.some(({ pid }) => pid === parent.pid));
+  assert.ok(all.every(({ pid }) => pid !== Number(String(said))));
+});
+
 test("a list without this process is not believed", async (context) => {
   const s = sandbox(context);
   const file = join(s.bin, "lsof");

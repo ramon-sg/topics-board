@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readSessions, sessionsFolder } from "../dist/sessions.js";
+import { readLive, readSessions, sessionsFolder } from "../dist/sessions.js";
 
 function sandbox(context) {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "topics-board-ses-")));
@@ -61,9 +61,11 @@ test("gives what the board uses of each live session", (context) => {
 
   assert.deepEqual(readSessions(s.folder), [
     {
+      pid: process.pid,
       cwd: "/work/widgets",
       name: "list",
       remoteId: "session_01Abc",
+      status: "waiting",
       waiting: true,
       startedAt: 5,
     },
@@ -170,13 +172,41 @@ test("skips a half written file and whatever it does not expect", (context) => {
 
   assert.deepEqual(readSessions(s.folder), [
     {
+      pid: process.pid,
       cwd: "/work/widgets",
       name: "",
       remoteId: null,
+      status: null,
       waiting: false,
       startedAt: 5,
     },
   ]);
+});
+
+test("one whose file cannot be read is still told as live", (context) => {
+  const s = sandbox(context);
+  const { pid } = spawnSync(process.execPath, ["--version"]);
+  s.write(`${process.pid}.json`, '{"pid": 1, "cw');
+  s.write(`${pid}.json`, '{"pid": 1, "cw');
+  s.write("notes.json", "{");
+  s.write("busy.json", live({ status: "busy", startedAt: null }));
+
+  assert.deepEqual(readSessions(s.folder), []);
+  assert.deepEqual(
+    readLive(s.folder).sort((a, b) => (a.cwd ?? "").localeCompare(b.cwd ?? "")),
+    [
+      { pid: process.pid, cwd: null, status: null },
+      { pid: process.pid, cwd: "/work/widgets", status: "busy" },
+    ],
+  );
+});
+
+test("a folder that is there and cannot be read is not one without sessions", (context) => {
+  const s = sandbox(context);
+  s.write("file", "");
+
+  assert.throws(() => readLive(join(s.folder, "file")));
+  assert.deepEqual(readLive(join(s.tmp, "none")), []);
 });
 
 test("a missing folder has no sessions", (context) => {

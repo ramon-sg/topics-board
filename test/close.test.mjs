@@ -68,14 +68,17 @@ function setup(context, { folder = "wt list" } = {}) {
   let program = "/usr/local/bin/node";
 
   /** Starts a process that says when it is ready. */
-  const start = async (cwd, { stubborn = false, as = program } = {}) => {
+  const start = async (
+    cwd,
+    { stubborn = false, as = program, command = "node server.js" } = {},
+  ) => {
     const code = `${stubborn ? 'process.on("SIGTERM", () => {});' : ""}
       setInterval(() => {}, 1000); console.log("ready");`;
     const child = spawn(process.execPath, ["-e", code], {
       cwd,
       stdio: ["ignore", "pipe", "ignore"],
     });
-    children.push({ child, cwd, program: as });
+    children.push({ child, cwd, program: as, command });
     await once(child.stdout, "data");
     return child;
   };
@@ -98,9 +101,8 @@ function setup(context, { folder = "wt list" } = {}) {
         })),
     ],
     commandOf: async (pid) =>
-      children.some(({ child }) => child.pid === pid && isUp(child))
-        ? "node /x/issue-flow/bundle/cli.js topics start list"
-        : null,
+      children.find(({ child }) => child.pid === pid && isUp(child))?.command ??
+      null,
   };
   const signal = (pid, name) => {
     assert.ok(children.some(({ child }) => child.pid === pid));
@@ -153,8 +155,23 @@ function setup(context, { folder = "wt list" } = {}) {
       ...more,
     });
 
+  /** Locks the worktree as `issue-flow` does while Claude runs. */
+  const lock = (pid, reason = `claude session issue-flow ${pid}`) =>
+    git(main, "worktree", "lock", "--reason", reason, wt);
+
+  /** Starts an idle Claude in the worktree and what launched it, with the lock. */
+  const launched = async (options = {}) => {
+    const claude = await start(wt);
+    writeSession("1.json", { pid: claude.pid, cwd: wt, status: "idle" });
+    const flow = await start(main, { command: FLOW, ...options });
+    lock(flow.pid);
+    return { claude, flow };
+  };
+
   return {
     ...s,
+    lock,
+    launched,
     main,
     wt,
     origin,
@@ -186,6 +203,10 @@ function setup(context, { folder = "wt list" } = {}) {
   };
 }
 
+/** What the panel runs, as `ps` shows it. */
+const CLI = "/x y/node_modules/@ramon-sg/issue-flow/bundle/cli.js";
+const FLOW = `/opt/bin/node ${CLI} topics start list`;
+
 /** Checks that something stops the closing before anything is touched. */
 const stops = (name, reason, prepare, options) =>
   test(`${name}: ${reason}, and nothing is touched`, async (context) => {
@@ -208,14 +229,7 @@ test("ends what runs there, frees the lock, prunes and closes the terminal", asy
   const outside = await s.start(s.main);
   const beside = await s.start(s.tmp);
   s.writeSession("1.json", { pid: claude.pid, cwd: s.wt, status: "idle" });
-  s.git(
-    s.main,
-    "worktree",
-    "lock",
-    "--reason",
-    `claude session issue-flow ${claude.pid}`,
-    s.wt,
-  );
+  s.lock(claude.pid, `claude session list (pid ${claude.pid})`);
 
   assert.equal(await s.close(), null);
 
@@ -452,28 +466,182 @@ test("one process that does not end keeps the worktree", async (context) => {
   assert.equal(s.pruned(), null);
 });
 
-test("a lock whose issue-flow is still there is not taken away", async (context) => {
+test("ends the issue-flow that opened the session, after the session", async (context) => {
+  for (const command of [
+    FLOW,
+    `${FLOW} --free`,
+    `bun --config=/x y/bunfig.toml --env-file=/dev/null ${CLI} issue start 7 --resume feat/list`,
+    "node /x/_npx/1/node_modules/.bin/issue-flow topics start list",
+  ]) {
+    const s = setup(context);
+    const { claude, flow } = await s.launched({ command });
+    const other = await s.start(s.main, { command });
+
+    assert.equal(await s.close(), null, command);
+    assert.deepEqual(s.signals, [
+      [claude.pid, "SIGTERM"],
+      [flow.pid, "SIGTERM"],
+    ]);
+    assert.ok(s.isUp(other));
+    assert.equal(existsSync(s.wt), false);
+    assert.deepEqual(s.cmuxState().workspaces, []);
+  }
+});
+
+test("insists if that issue-flow does not end", async (context) => {
   const s = setup(context);
-  const owner = await s.start(s.main);
-  const lock = (pid) =>
-    s.git(
-      s.main,
-      "worktree",
-      "lock",
-      "--reason",
-      `claude session issue-flow ${pid}`,
-      s.wt,
-    );
-  lock(owner.pid);
+  const { claude, flow } = await s.launched({ stubborn: true });
 
-  assert.equal(await s.close(), "kept");
-  assert.ok(s.isUp(owner));
-  assert.ok(existsSync(s.wt));
-  assert.deepEqual(s.signals, []);
-
-  owner.kill("SIGKILL");
-  await once(owner, "exit");
   assert.equal(await s.close(), null);
+  assert.deepEqual(s.signals, [
+    [claude.pid, "SIGTERM"],
+    [flow.pid, "SIGTERM"],
+    [flow.pid, "SIGKILL"],
+  ]);
+});
+
+test("it also ends when it took its lock away itself", async (context) => {
+  const s = setup(context);
+  const { claude, flow } = await s.launched();
+  const signals = [];
+
+  const result = await s.close({
+    signal: (pid, name) => {
+      signals.push(pid);
+      if (pid === claude.pid) s.git(s.main, "worktree", "unlock", s.wt);
+      process.kill(pid, name);
+    },
+  });
+
+  assert.equal(result, null);
+  assert.deepEqual(signals, [claude.pid, flow.pid]);
+});
+
+test("its command is read again right before the signal", async (context) => {
+  const s = setup(context);
+  const { claude, flow } = await s.launched();
+  const signals = [];
+  const { commandOf } = s.processes;
+
+  const result = await s.close({
+    signal: (pid, name) => {
+      signals.push(pid);
+      process.kill(pid, name);
+      s.processes.commandOf = async (asked) =>
+        asked === flow.pid ? "vim notes.md" : commandOf(asked);
+    },
+  });
+
+  assert.equal(result, "kept");
+  assert.deepEqual(signals, [claude.pid]);
+  assert.ok(s.isUp(flow));
+  assert.ok(existsSync(s.wt));
+});
+
+test("one that ends while it is looked at has ended", async (context) => {
+  const s = setup(context);
+  const { claude, flow } = await s.launched();
+  const { list } = s.processes;
+  let last = null;
+
+  const result = await s.close({
+    signal: (pid, name) => {
+      process.kill(pid, name);
+      if (pid !== flow.pid) return;
+      // NOTE: once more in the list, and by then without a command.
+      s.processes.list = async () => {
+        s.processes.list = list;
+        return [...(await list()), last];
+      };
+      s.processes.commandOf = async () => null;
+    },
+    processes: {
+      list: async () => {
+        const all = await s.processes.list();
+        last = all.find(({ pid }) => pid === flow.pid) ?? last;
+        return all;
+      },
+      commandOf: (pid) => s.processes.commandOf(pid),
+    },
+  });
+
+  assert.equal(s.isUp(claude), false);
+  assert.equal(result, null);
+});
+
+test("if someone else locked it meanwhile, it is not ended", async (context) => {
+  const s = setup(context);
+  const { claude, flow } = await s.launched();
+  const signals = [];
+
+  const result = await s.close({
+    signal: (pid, name) => {
+      signals.push(pid);
+      process.kill(pid, name);
+      s.git(s.main, "worktree", "unlock", s.wt);
+      s.lock(0, "en uso");
+    },
+  });
+
+  assert.equal(result, "kept");
+  assert.deepEqual(signals, [claude.pid]);
+  assert.ok(s.isUp(flow));
+});
+
+for (const command of [
+  "vim issue-flow.md",
+  `vim ${CLI} topics start list`,
+  `node /x/run.js ${CLI} topics start list`,
+  `node --eval=1 ${CLI} topics start list`,
+  `node ${CLI} topics list`,
+  "node /x/issue-flow topics start list",
+  "claude --resume issue-flow",
+  `/bin/zsh -c ${FLOW}`,
+]) {
+  stops(`a lock whose pid now runs ${command}`, "locked", async (s, child) => {
+    s.writeSession("1.json", { pid: child.pid, cwd: s.wt, status: "idle" });
+    const other = await s.start(s.main, { command });
+    s.lock(other.pid);
+  });
+}
+stops("a lock of issue-flow without its pid at the end", "locked", (s) =>
+  s.lock(0, "claude session issue-flow"),
+);
+stops("a lock of another program that runs", "locked", async (s) => {
+  const other = await s.start(s.main, { command: FLOW });
+  s.lock(0, `claude session agent ${other.pid}`);
+});
+stops("a lock of an ancestor of the panel", "locked", async (s) => {
+  const { flow } = await s.launched();
+  const { list } = s.processes;
+  s.processes.list = async () =>
+    (await list()).map((one) =>
+      one.pid === process.pid ? { ...one, ppid: flow.pid } : one,
+    );
+});
+stops("a lock of a process of another user", "locked", async (s) => {
+  const { flow } = await s.launched();
+  const { list } = s.processes;
+  s.processes.list = async () =>
+    (await list()).map((one) =>
+      one.pid === flow.pid ? { ...one, uid: one.uid + 1 } : one,
+    );
+});
+stops("an issue-flow whose session does not show yet", "working", async (s) => {
+  const flow = await s.start(s.main, { command: FLOW });
+  s.lock(flow.pid);
+});
+
+test("a lock whose process is gone is taken away", async (context) => {
+  const s = setup(context);
+  const gone = await s.start(s.main, { command: FLOW });
+  s.lock(gone.pid);
+  gone.kill("SIGKILL");
+  await once(gone, "exit");
+
+  assert.equal(await s.close(), null);
+  assert.deepEqual(s.signals, []);
+  assert.equal(existsSync(s.wt), false);
 });
 
 test("what runs in the terminal keeps it open: busy", async (context) => {

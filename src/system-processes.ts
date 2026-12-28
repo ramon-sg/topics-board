@@ -35,6 +35,9 @@ const LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*)$/gmu;
 /** How `lsof` writes in the C locale what is not plain: `\xc3`, `\n` or `\\`. */
 const ESCAPE = /\\(?:x([0-9a-f]{2})|([bfnrt\\]))/gu;
 
+/** How `ps` names a process that ended and whose parent has not noticed. */
+const ENDED = "<defunct>";
+
 const LETTERS: Record<string, string> = {
   b: "\b",
   f: "\f",
@@ -106,15 +109,15 @@ export function systemProcesses(programs: Programs): Processes {
       ]);
 
       const cwds = foldersIn(folders.stdout);
-      const found = [...all.stdout.matchAll(LINE)].map(
-        ([, pid, ppid, uid, program = ""]) => ({
+      const found = [...all.stdout.matchAll(LINE)]
+        .map(([, pid, ppid, uid, program = ""]) => ({
           pid: Number(pid),
           ppid: Number(ppid),
           uid: Number(uid),
           program: program.trim(),
           cwd: cwds.get(Number(pid)) ?? null,
-        }),
-      );
+        }))
+        .filter(({ program }) => !program.endsWith(ENDED));
 
       // NOTE: `lsof` also ends with 1 when it says all it knows; this process has to be there.
       const isWhole =

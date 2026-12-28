@@ -743,7 +743,7 @@ test("the board has no folders nor names of the sessions; the places do", () => 
   const all = input([repo([topic("list", "in-progress", { prs: [pr()] })])], {
     ...checkouts([worktree("feat/list")]),
     sessions: [
-      session({ cwd: "/work/wt/feat/list", name: "secret-name" }),
+      session({ cwd: "/work/wt/feat/list", name: "secret-name", pid: 987654 }),
       session({ cwd: "/work/private", name: "private-name" }),
     ],
     workspaces: [{ ref: "w:1", title: "list", cwd: "/work/widgets" }],
@@ -751,7 +751,7 @@ test("the board has no folders nor names of the sessions; the places do", () => 
 
   assert.doesNotMatch(
     JSON.stringify(buildBoard(all)),
-    /\/work|secret-name|private-name/,
+    /\/work|secret-name|private-name|987654|"pid"/,
   );
   assert.deepEqual(findPlaces(all).get("acme/widgets:list"), {
     id: "list",

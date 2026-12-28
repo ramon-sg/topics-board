@@ -7,7 +7,6 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { readActivity, type Activity } from "./activity.js";
 import { buildBoard, type Card } from "./board.js";
 import { closeWorkspace, CMUX_TIMES, type CmuxTimes } from "./cmux.js";
 import { issueFlow, type IssueFlow } from "./issue-flow.js";
@@ -22,6 +21,7 @@ import {
 } from "./places.js";
 import type { Programs } from "./programs.js";
 import { run } from "./run.js";
+import { readLive, type LiveSession } from "./sessions.js";
 import {
   systemProcesses,
   type Processes,
@@ -78,6 +78,23 @@ interface Target {
   merged: MergedPrs;
 }
 
+/** The `issue-flow` that launched the session of a worktree. */
+interface Launcher {
+  pid: number;
+  /** Its whole command: with another one, it is no longer the same process. */
+  command: string;
+  /** The lock it set. */
+  lock: string;
+}
+
+/** Who has a worktree locked. */
+type LockState =
+  /** Nobody, or a process that is gone or runs in the worktree and ends with the rest. */
+  | { is: "free" }
+  | { is: "launcher"; launcher: Launcher }
+  /** A person, or a process that must not be ended. */
+  | { is: "held" };
+
 const TIMES: CloseTimes = { ...CMUX_TIMES, exitMs: 5000 };
 
 /** `prune` also stops the containers of the worktree and asks GitHub. */
@@ -86,8 +103,16 @@ const PRUNE_LIMITS = { timeoutMs: 600_000, maxBytes: 4_000_000 };
 /** The lock of a Claude session, which ends with the process that set it. */
 const SESSION_LOCK = /^claude session\b.*?\b(\d+)\)?$/u;
 
-/** What the process that set such a lock runs. */
-const LOCK_OWNER = /issue-flow|claude/iu;
+/** The one `issue-flow` sets while the Claude it launched runs, with its own pid. */
+const FLOW_LOCK = /^claude session issue-flow \d+$/u;
+
+/**
+ * The command of an `issue-flow` starting work: node or bun, the flags the panel gives, the program by
+ * its path in a package and the order. The path may have spaces, but none before a `/`: that
+ * would be another argument.
+ */
+const FLOW_COMMAND =
+  /^(?:\/(?:(?! \/).)*\/)?(?:node|bun)(?: --(?:config|env-file)=(?:(?! \/| --).)*)* \/(?:(?! \/).)*\/node_modules\/(?:@ramon-sg\/issue-flow\/bundle\/cli\.js|\.bin\/issue-flow) (?:topics start [a-z\d-]+|issue start \d+)(?: |$)/u;
 
 /** The apps of the Mac: one opened from the worktree is not part of its work. */
 const APPS = [
@@ -134,17 +159,25 @@ function ownLine(all: SystemProcess[]): Set<number> {
   return line;
 }
 
+/** What runs in a worktree. */
+interface Running {
+  /** Those that can be ended. */
+  pids: number[];
+  /** Whether this process, or one it comes from, is there. */
+  isOwn: boolean;
+  /** Every process of the system, and the ids of this one and those it comes from. */
+  all: SystemProcess[];
+  line: ReadonlySet<number>;
+}
+
 /**
  * The processes that would be left without their folder.
  * @param folder - The worktree.
  * @param tools - What lists them.
- * @returns Those that can be ended, and whether this one or one it comes from is there.
+ * @returns Them, with the list they were found in.
  * @throws Error if they cannot be listed.
  */
-async function runningIn(
-  folder: string,
-  tools: Tools,
-): Promise<{ pids: number[]; isOwn: boolean }> {
+async function runningIn(folder: string, tools: Tools): Promise<Running> {
   let all: SystemProcess[];
   try {
     all = await tools.processes.list();
@@ -169,6 +202,8 @@ async function runningIn(
     isOwn:
       isInside(folder, realPath(process.cwd())) ||
       inside.some(({ pid }) => line.has(pid)),
+    all,
+    line,
   };
 }
 
@@ -179,8 +214,12 @@ async function runningIn(
  * @param tools - Where they are.
  * @returns Them.
  */
-function sessionsIn(folder: string, pids: number[], tools: Tools): Activity[] {
-  return readActivity(tools.sessionsFolder).filter(
+function sessionsIn(
+  folder: string,
+  pids: number[],
+  tools: Tools,
+): LiveSession[] {
+  return readLive(tools.sessionsFolder).filter(
     ({ pid, cwd }) =>
       pids.includes(pid) || (cwd !== null && isInside(folder, cwd)),
   );
@@ -211,40 +250,90 @@ async function currentOf(
 }
 
 /**
+ * Whether a process may be ended although it runs outside the worktree: only the `issue-flow`
+ * whose command is known, of this user, and never one this process comes from.
+ * @param launcher - It, as its lock names it.
+ * @param running - What runs now.
+ * @returns True if so.
+ */
+function isEndable(launcher: Launcher, running: Running): boolean {
+  const { pid, command, lock } = launcher;
+  const found = running.all.find((one) => one.pid === pid);
+
+  return (
+    pid > FIRST_PID &&
+    found?.uid === process.getuid?.() &&
+    !running.line.has(pid) &&
+    FLOW_LOCK.test(lock) &&
+    FLOW_COMMAND.test(command)
+  );
+}
+
+/**
+ * Finds who has a worktree locked.
+ * @param lock - What git says of it.
+ * @param folder - The worktree.
+ * @param tools - What looks at processes.
+ * @returns It.
+ * @throws Error if the processes cannot be listed.
+ */
+async function lockStateOf(
+  lock: string | null,
+  folder: string,
+  tools: Tools,
+): Promise<LockState> {
+  if (lock === null) return { is: "free" };
+  const pid = Number(SESSION_LOCK.exec(lock)?.[1] ?? 0);
+  if (pid === 0) return { is: "held" };
+  const running = await runningIn(folder, tools);
+  const isThere = running.all.some((one) => one.pid === pid);
+  if (!isThere || running.pids.includes(pid)) return { is: "free" };
+  const command = (await tools.processes.commandOf(pid)) ?? "";
+  const launcher = { pid, command, lock };
+
+  return isEndable(launcher, running)
+    ? { is: "launcher", launcher }
+    : { is: "held" };
+}
+
+/**
  * What keeps the worktree from being deleted without losing anything.
  * @param target - It.
- * @param programs - How to run git and gh.
- * @returns The reason, or null.
+ * @param tools - How to run git and gh, and to look at processes.
+ * @returns The reason or, without one, who has it locked.
+ * @throws Error if the processes cannot be listed.
  */
 async function obstacleOf(
   target: Target,
-  programs: Programs,
-): Promise<CloseReason | null> {
+  tools: Tools,
+): Promise<CloseReason | Exclude<LockState, { is: "held" }>> {
+  const { programs } = tools;
   const current = await currentOf(target, programs);
   if (typeof current === "string") return current;
   const { checkout, worktree } = current;
-  if (worktree.lock !== null && !SESSION_LOCK.test(worktree.lock)) {
-    return "locked";
-  }
-
+  const state = await lockStateOf(worktree.lock, target.folder, tools);
+  if (state.is === "held") return "locked";
   if (await isDirty(worktree.path, checkout, programs)) return "dirty";
 
   return (await isUnpushed(worktree, target.merged, programs))
     ? "unpushed"
-    : null;
+    : state;
 }
 
 /**
- * Ends what runs in the worktree: asks first and, to those that stay, insists. One that
- * comes up meanwhile is asked nothing, and keeps the worktree.
- * @param folder - The worktree.
- * @param tools - What lists and signals.
- * @returns Whether nothing is left.
- * @throws Error if the processes cannot be listed.
+ * Ends some processes: asks first and, to those that stay, insists. One that comes up
+ * meanwhile is asked nothing.
+ * @param list - Gives those that are still there; it is asked right before each signal.
+ * @param tools - What signals, and how long to wait.
+ * @returns Whether none is left.
+ * @throws What the list throws.
  */
-async function endAll(folder: string, tools: Tools): Promise<boolean> {
+async function endAll(
+  list: () => Promise<number[]>,
+  tools: Tools,
+): Promise<boolean> {
   const { signal, times } = tools;
-  let left = (await runningIn(folder, tools)).pids;
+  let left = await list();
   const asked = new Set(left);
 
   for (const name of ["SIGTERM", "SIGKILL"] as const) {
@@ -261,7 +350,7 @@ async function endAll(folder: string, tools: Tools): Promise<boolean> {
       // oxlint-disable-next-line eslint/no-await-in-loop -- it is a pause
       await sleep(times.pollMs);
       // oxlint-disable-next-line eslint/no-await-in-loop -- each look waits for the one before
-      left = (await runningIn(folder, tools)).pids;
+      left = await list();
     }
   }
 
@@ -269,42 +358,68 @@ async function endAll(folder: string, tools: Tools): Promise<boolean> {
 }
 
 /**
- * Takes away the lock of a session that is gone. The `issue-flow` that opened it runs in the
- * main checkout and takes it away itself when Claude ends, so it is given time.
+ * Ends the `issue-flow` that launched the session: once Claude ends it may stay asking in the
+ * terminal. It may have taken its lock away by then, but no other may be there.
+ * @param launcher - It, as found before ending Claude.
  * @param target - The worktree.
- * @param tools - What looks at processes and how long to wait.
- * @returns Whether it is not locked now. The lock of a live session, or of a person, stays.
+ * @param tools - What lists and signals.
+ * @returns Whether it is gone. False if it is not known to be the same process any more.
+ * @throws Error if the processes cannot be listed.
+ */
+async function endLauncher(
+  launcher: Launcher,
+  target: Target,
+  tools: Tools,
+): Promise<boolean> {
+  const { pid, command, lock } = launcher;
+  const current = await currentOf(target, tools.programs);
+  if (typeof current === "string") return false;
+  const { lock: now } = current.worktree;
+  if (now !== null && now !== lock) return false;
+
+  /**
+   * Looks at it again.
+   * @returns Its pid; none if it is gone or may not be signalled.
+   */
+  const list = async (): Promise<number[]> => {
+    const running = await runningIn(target.folder, tools);
+    const isSame =
+      isEndable(launcher, running) &&
+      (await tools.processes.commandOf(pid)) === command;
+
+    return isSame ? [pid] : [];
+  };
+
+  if ((await list()).length > 0) return endAll(list, tools);
+
+  // NOTE: it ended by itself, or what has its pid now is something else or cannot be read.
+  const { all } = await runningIn(target.folder, tools);
+
+  return all.every((one) => one.pid !== pid);
+}
+
+/**
+ * Takes away the lock of a session whose process is gone: `prune` leaves a locked worktree.
+ * @param target - The worktree.
+ * @param tools - What looks at processes and runs git.
+ * @returns Whether it is not locked now. The lock of a live process, or of a person, stays.
+ * @throws Error if the processes cannot be listed.
  */
 async function releaseLock(target: Target, tools: Tools): Promise<boolean> {
-  const { programs, processes, times } = tools;
-  const until = Date.now() + times.exitMs;
+  const { programs } = tools;
+  const current = await currentOf(target, programs);
+  if (typeof current === "string") return false;
+  const { lock, path } = current.worktree;
+  if (lock === null) return true;
+  const state = await lockStateOf(lock, target.folder, tools);
+  if (state.is !== "free") return false;
+  const { code } = await run(
+    programs.find("git") ?? "git",
+    ["worktree", "unlock", path],
+    { cwd: target.main, env: programs.env, ...PRUNE_LIMITS },
+  );
 
-  for (;;) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each look waits for the one before
-    const current = await currentOf(target, programs);
-    if (typeof current === "string") return false;
-    const { lock, path } = current.worktree;
-    if (lock === null) return true;
-    const pid = SESSION_LOCK.exec(lock)?.[1];
-    if (pid === undefined) return false;
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each look waits for the one before
-    const command = await processes.commandOf(Number(pid));
-    if (command === null || !LOCK_OWNER.test(command)) {
-      const git = programs.find("git") ?? "git";
-      // oxlint-disable-next-line eslint/no-await-in-loop -- it ends the loop
-      const { code } = await run(git, ["worktree", "unlock", path], {
-        cwd: target.main,
-        env: programs.env,
-        ...PRUNE_LIMITS,
-      });
-
-      return code === 0;
-    }
-
-    if (Date.now() >= until) return false;
-    // oxlint-disable-next-line eslint/no-await-in-loop -- it is a pause
-    await sleep(times.pollMs);
-  }
+  return code === 0;
 }
 
 /**
@@ -339,6 +454,7 @@ async function prune(
  * Ends what runs in a worktree and deletes it, if that still loses nothing.
  * @param target - The worktree.
  * @param flow - The `issue-flow` of its repo.
+ * @param launcher - The one that opened its session, if it is there.
  * @param tools - What it needs.
  * @returns What stopped it, or null if it is gone.
  * @throws Error if the processes cannot be listed.
@@ -346,15 +462,28 @@ async function prune(
 async function endAndDelete(
   target: Target,
   flow: IssueFlow,
+  launcher: Launcher | null,
   tools: Tools,
 ): Promise<CloseReason | null> {
   const { programs } = tools;
   const { folder } = target;
-  if (!(await endAll(folder, tools))) return "kept";
+
+  /**
+   * What still runs in the worktree.
+   * @returns The ids of those that can be ended.
+   */
+  const inside = async (): Promise<number[]> =>
+    (await runningIn(folder, tools)).pids;
+
+  if (!(await endAll(inside, tools))) return "kept";
+  if (launcher !== null && !(await endLauncher(launcher, target, tools))) {
+    return "kept";
+  }
+
   if (!(await releaseLock(target, tools))) return "kept";
-  const lost = await obstacleOf(target, programs);
-  if (lost !== null) return lost;
-  const { pids: late } = await runningIn(folder, tools);
+  const lost = await obstacleOf(target, tools);
+  if (typeof lost === "string") return lost;
+  const late = await inside();
   if (late.length > 0 || sessionsIn(folder, late, tools).length > 0) {
     return "kept";
   }
@@ -379,19 +508,25 @@ async function removeWorktree(
   const { programs } = tools;
   const { folder, main } = target;
   if ((await runningIn(folder, tools)).isOwn) return "own";
-  const obstacle = await obstacleOf(target, programs);
-  if (obstacle !== null) return obstacle;
+  const state = await obstacleOf(target, tools);
+  if (typeof state === "string") return state;
+  const launcher = state.is === "launcher" ? state.launcher : null;
   const flow = await issueFlow(repo, main, programs);
   if ("problem" in flow) throw new Error(flow.problem);
 
   // NOTE: the last thing before the signals, since a session may be given work any time.
   const { pids } = await runningIn(folder, tools);
-  if (sessionsIn(folder, pids, tools).some(({ idle }) => !idle)) {
+  const sessions = sessionsIn(folder, pids, tools);
+  // NOTE: an `issue-flow` that has the lock without a session is still opening it.
+  if (
+    sessions.some(({ status }) => status !== "idle") ||
+    (launcher !== null && sessions.length === 0)
+  ) {
     return "working";
   }
 
   try {
-    return await endAndDelete(target, flow, tools);
+    return await endAndDelete(target, flow, launcher, tools);
   } catch {
     // NOTE: what ran there may have ended already, so it cannot be told as untouched.
     return "kept";

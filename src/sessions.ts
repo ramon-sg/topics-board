@@ -2,14 +2,24 @@
  * @file The Claude sessions open on this computer. Claude Code writes one file for each, in
  * a format of its own that may change: whatever is not as expected is skipped.
  */
-import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { isObject } from "./json.js";
-import { findProcesses, isSameProcess, type Start } from "./processes.js";
+import { realPath } from "./paths.js";
+import { findProcesses, isSameProcess } from "./processes.js";
 
 /** A session whose process is there. */
-export interface Session {
+export interface LiveSession {
+  pid: number;
+  /** Its folder, by its real path; null if its file does not say. */
+  cwd: string | null;
+  /** What it says it is doing: `idle`, `busy` or `waiting`; null if it does not say. */
+  status: string | null;
+}
+
+/** One whose file is as expected. Its pid is only for the server. */
+export interface Session extends LiveSession {
   /** Its folder, by its real path. */
   cwd: string;
   /** Empty if it has none. */
@@ -21,6 +31,9 @@ export interface Session {
   /** In milliseconds. */
   startedAt: number;
 }
+
+/** The name of the file of a session: the pid. */
+const PID_FILE = /^(\d+)\.json$/u;
 
 /** An id that can go in a link. */
 const REMOTE_ID = /^session_[\w-]+$/u;
@@ -38,102 +51,126 @@ export function sessionsFolder(env: NodeJS.ProcessEnv): string {
   return join(claude, "sessions");
 }
 
-/**
- * The real path of a folder, as git gives those of its worktrees.
- * @param path - It may go through symlinks.
- * @returns It, or the same path if it is not there.
- */
-function realFolder(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
-}
-
-/** The file of a session, before looking for its process. */
+/** The file of a live session, whatever it says. */
 interface Written {
   pid: number;
   procStart: unknown;
-  session: Session;
+  /** Null if it does not say. */
+  cwd: string | null;
+  status: string | null;
+  data: Record<string, unknown>;
 }
 
 /**
  * Reads the file of a session.
- * @param file - Where it is.
- * @returns What it says; null if it is not as expected.
+ * @param folder - Where it is.
+ * @param file - Its name, which is the pid: it counts if the text does not give it.
+ * @returns What it says; null if no process is known for it.
  */
-function writtenIn(file: string): Written | null {
-  let data: unknown;
+function writtenIn(folder: string, file: string): Written | null {
+  let data: unknown = null;
   try {
-    data = JSON.parse(readFileSync(file, "utf8"));
+    data = JSON.parse(readFileSync(join(folder, file), "utf8"));
   } catch {
-    return null;
+    // NOTE: it may be half written, and its process be there all the same.
   }
 
-  if (!isObject(data)) return null;
-  const { pid, cwd, name, startedAt, status, bridgeSessionId } = data;
-  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) {
-    return null;
-  }
+  const known = isObject(data) ? data : {};
+  const { cwd, status, procStart } = known;
+  const pid =
+    typeof known.pid === "number"
+      ? known.pid
+      : Number(PID_FILE.exec(file)?.[1] ?? 0);
 
-  if (typeof cwd !== "string" || !isAbsolute(cwd)) return null;
-  if (typeof startedAt !== "number") return null;
-  const remote = typeof bridgeSessionId === "string" ? bridgeSessionId : "";
+  if (!Number.isInteger(pid) || pid <= 0) return null;
 
   return {
     pid,
-    procStart: data.procStart,
-    session: {
-      cwd: realFolder(cwd),
-      name: typeof name === "string" ? name : "",
-      remoteId: REMOTE_ID.test(remote) ? remote : null,
-      waiting: status === "waiting",
-      startedAt,
-    },
+    procStart,
+    cwd: typeof cwd === "string" && isAbsolute(cwd) ? realPath(cwd) : null,
+    status: typeof status === "string" ? status : null,
+    data: known,
   };
 }
 
 /**
- * Whether the process of a session is still there.
- * @param written - What its file says.
- * @param processes - When those there are started, by id.
- * @returns False if another process has its pid now.
- */
-function isAlive(
-  written: Written,
-  processes: ReadonlyMap<number, Start>,
-): boolean {
-  const start = processes.get(written.pid);
-
-  return start !== undefined && isSameProcess(start, written.procStart);
-}
-
-/**
- * Reads the sessions of this computer.
- * @param folder - Where their files are, as `sessionsFolder` gives it.
+ * Reads the files whose process is there or, in doubt, may be.
+ * @param folder - Where they are.
  * @param ps - The program that lists the processes.
- * @returns Those whose process is there or, in doubt, may be.
- * @example readSessions(sessionsFolder(process.env))
+ * @returns Them; none if there is no such folder.
+ * @throws Error if the folder cannot be read.
  */
-export function readSessions(folder: string, ps?: string): Session[] {
+function readWritten(folder: string, ps?: string): Written[] {
   let files: string[];
   try {
     files = readdirSync(folder);
-  } catch {
-    return [];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
   }
 
   const written = files
     .filter((file) => file.endsWith(".json"))
-    .flatMap((file) => writtenIn(join(folder, file)) ?? []);
+    .flatMap((file) => writtenIn(folder, file) ?? []);
 
   const processes = findProcesses(
     written.map(({ pid }) => pid),
     ps,
   );
 
-  return written
-    .filter((one) => isAlive(one, processes))
-    .map(({ session }) => session);
+  return written.filter(({ pid, procStart }) => {
+    const start = processes.get(pid);
+
+    return start !== undefined && isSameProcess(start, procStart);
+  });
+}
+
+/**
+ * Every live session, also those whose file cannot be read whole: what is about to end one
+ * has to know.
+ * @param folder - Where their files are, as `sessionsFolder` gives it.
+ * @param ps - The program that lists the processes.
+ * @returns Them; none if there is no such folder.
+ * @throws Error if the folder cannot be read.
+ * @example readLive(sessionsFolder(process.env)).every(({ status }) => status === "idle")
+ */
+export function readLive(folder: string, ps?: string): LiveSession[] {
+  return readWritten(folder, ps).map(({ pid, cwd, status }) => ({
+    pid,
+    cwd,
+    status,
+  }));
+}
+
+/**
+ * Reads the sessions of this computer, for the board.
+ * @param folder - Where their files are, as `sessionsFolder` gives it.
+ * @param ps - The program that lists the processes.
+ * @returns Those whose process is there or, in doubt, may be; without the files that do not
+ *   say where or since when.
+ * @example readSessions(sessionsFolder(process.env))
+ */
+export function readSessions(folder: string, ps?: string): Session[] {
+  let written: Written[];
+  try {
+    written = readWritten(folder, ps);
+  } catch {
+    return [];
+  }
+
+  return written.flatMap(({ pid, cwd, status, data }) => {
+    const { name, startedAt, bridgeSessionId: remote } = data;
+    if (cwd === null || typeof startedAt !== "number") return [];
+    const isRemote = typeof remote === "string" && REMOTE_ID.test(remote);
+
+    return {
+      pid,
+      cwd,
+      name: typeof name === "string" ? name : "",
+      remoteId: isRemote ? remote : null,
+      status,
+      waiting: status === "waiting",
+      startedAt,
+    };
+  });
 }
