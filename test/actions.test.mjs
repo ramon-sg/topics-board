@@ -41,6 +41,29 @@ test("two presses at once start one session, and the board says it is starting",
   assert.deepEqual(p.log, ["start list: ok", "start list: starting"]);
 });
 
+test("a topic with an old PR starts once, and holds its slot meanwhile", async (context) => {
+  const jobs = [];
+  const merged = pr({ state: "MERGED", mergedAt: "2027-01-10T09:00:00Z" });
+  const p = await panel(context, {
+    topics: [topic("list", "with-issue", { prs: [merged] }), topic("cart")],
+    readerTimes: { waitMs: 3000, reuseMs: 0 },
+    tools: { open: async (job) => (jobs.push(job), "cmux") },
+  });
+  await p.post("/api/config", '{"slots":1}');
+
+  assert.equal((await p.post(`${TOPIC}/start`)).json.ok, true);
+  const { json } = await p.get("/api/board");
+  assert.deepEqual(json.slots, { used: 1, total: 1 });
+  assert.deepEqual(
+    [json.cards[0].starting, json.cards[0].section],
+    [true, "working"],
+  );
+
+  assert.equal((await p.post(`${TOPIC}/start`)).json.reason, "starting");
+  assert.equal((await p.post(`${topicOf("cart")}/start`)).json.reason, "full");
+  assert.equal(jobs.length, 1);
+});
+
 test("an action reads again: what the page saw may be old", async (context) => {
   const jobs = [];
   const p = await panel(context, {
