@@ -317,6 +317,9 @@ Más`
       `No se encuentra: ${names.join(", ")}. Si los instalas después, corre otra vez topics-board service install.`,
     otherSettings: (file: string): string =>
       `El servicio no ve XDG_CONFIG_HOME, así que usa la configuración de ${file}.`,
+    badClaude: (folder: string): string =>
+      `CLAUDE_CONFIG_DIR dice «${folder}», que no es la ruta completa de una carpeta que exista, así que el servicio usa ~/.claude. Corrígela y corre otra vez topics-board service install.`,
+    claude: (folder: string): string => `Carpeta de Claude: ${folder}`,
     next: "Para ver cómo va: topics-board service status. Para abrirlo en el teléfono: topics-board link.",
     removed:
       "El panel ya no arranca con tu sesión. Se borraron su servicio y su copia del programa.",

@@ -34,11 +34,15 @@ if (what === "print") {
   const list = /<key>ProgramArguments<\\/key>\\s*<array>([^]*?)<\\/array>/.exec(text)[1];
   const [file, ...rest] = [...list.matchAll(/<string>(.*?)<\\/string>/g)].map((one) => one[1]);
   const value = (key) => new RegExp("<key>" + key + "</key>\\\\s*<string>(.*?)</string>").exec(text)[1];
+  const given = /<key>EnvironmentVariables<\\/key>\\s*<dict>([^]*?)<\\/dict>/.exec(text)[1];
+  const variables = Object.fromEntries(
+    [...given.matchAll(/<key>(.*?)<\\/key>\\s*<string>(.*?)<\\/string>/g)].map((one) => [one[1], one[2]]),
+  );
   const out = openSync(value("StandardOutPath"), "a");
   const child = spawn(file, rest, {
     cwd: "/",
     detached: true,
-    env: { HOME: home, PATH: value("PATH"), XPC_SERVICE_NAME: label },
+    env: { HOME: home, ...variables, XPC_SERVICE_NAME: label },
     stdio: ["ignore", out, out],
   });
   child.unref();

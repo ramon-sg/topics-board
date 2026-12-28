@@ -38,6 +38,22 @@ const PID_FILE = /^(\d+)\.json$/u;
 /** An id that can go in a link. */
 const REMOTE_ID = /^session_[\w-]+$/u;
 
+/** What says where Claude Code keeps its things, if it is not `~/.claude`. */
+export const CLAUDE_VARIABLE = "CLAUDE_CONFIG_DIR";
+
+/**
+ * Where Claude Code keeps its things.
+ * @param env - Its `CLAUDE_CONFIG_DIR` and `HOME` are used. A relative one is ignored: it says
+ *   a different folder in each place.
+ * @returns The path, which may not be there.
+ * @example claudeFolder({ HOME: "/home/ana" }) // "/home/ana/.claude"
+ */
+export function claudeFolder(env: NodeJS.ProcessEnv): string {
+  const written = env[CLAUDE_VARIABLE] ?? "";
+
+  return isAbsolute(written) ? written : join(env.HOME || homedir(), ".claude");
+}
+
 /**
  * Where Claude Code keeps the files of its sessions.
  * @param env - Its `CLAUDE_CONFIG_DIR` and `HOME` are used.
@@ -45,10 +61,7 @@ const REMOTE_ID = /^session_[\w-]+$/u;
  * @example sessionsFolder({ HOME: "/home/ana" }) // "/home/ana/.claude/sessions"
  */
 export function sessionsFolder(env: NodeJS.ProcessEnv): string {
-  const claude =
-    env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude");
-
-  return join(claude, "sessions");
+  return join(claudeFolder(env), "sessions");
 }
 
 /** The file of a live session, whatever it says. */

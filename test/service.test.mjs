@@ -21,6 +21,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   chooseRuntime,
+  claudeIn,
   pathOf,
   plistOf,
   runtimesOf,
@@ -80,6 +81,20 @@ test("the plist has only stable absolute paths and one variable", (context) => {
   });
   assert.ok(exit * 1000 > STOP_MS);
   assert.ok(throttle >= 10);
+});
+
+test("the folder of Claude goes in the plist only if there is one", (context) => {
+  const claude = `/Users/ana/<c> & "d" 'e'`;
+  const text = plistOf({ ...PLACES, claude });
+  assert.ok(!text.includes("<c>"));
+  assert.equal(claudeIn(text), claude);
+  assert.equal(claudeIn(plistOf(PLACES)), null);
+  const data = lint(context, text);
+  if (data === undefined) return;
+  assert.deepEqual(data.EnvironmentVariables, {
+    PATH: PLACES.path,
+    CLAUDE_CONFIG_DIR: claude,
+  });
 });
 
 test("every value of the plist is escaped", (context) => {
@@ -305,6 +320,38 @@ test("install, twice, a new version, status and remove", async (context) => {
   assert.equal(await s.run("remove"), 0);
   assert.match(s.said(), /no estaba instalado/);
 });
+
+test("the service knows the folder of Claude of the person", async (context) => {
+  const s = await setup(context);
+  const claude = join(s.home, "claude work");
+  mkdirSync(join(claude, "sessions"), { recursive: true });
+  const env = { ...s.env, CLAUDE_CONFIG_DIR: claude };
+
+  assert.equal(await s.run("install", { env }), 0, s.said());
+  assert.equal(claudeIn(readFileSync(s.plist, "utf8")), claude);
+  // NOTE: as seen by the service, whatever this terminal has.
+  await s.run("status");
+  assert.ok(s.said().includes(`Claude: ${claude}`), s.said());
+
+  await s.run("install");
+  assert.equal(claudeIn(readFileSync(s.plist, "utf8")), null);
+  await s.run("status", { env });
+  assert.ok(s.said().includes(`Claude: ${join(s.home, ".claude")}`), s.said());
+});
+
+for (const [name, value] of [
+  ["is relative", "claude"],
+  ["is not there", "/nowhere/claude"],
+  ["is a file", fileURLToPath(import.meta.url)],
+]) {
+  test(`a folder of Claude that ${name} is not written, and it is told`, async (context) => {
+    const s = await setup(context);
+    const env = { ...s.env, CLAUDE_CONFIG_DIR: value };
+    assert.equal(await s.run("install", { env }), 0, s.said());
+    assert.equal(claudeIn(readFileSync(s.plist, "utf8")), null);
+    assert.match(s.said(), /CLAUDE_CONFIG_DIR/);
+  });
+}
 
 test("a gh without a session under launchd is told, never its token", async (context) => {
   const s = await setup(context);

@@ -3,11 +3,13 @@
  * with a bare environment, so everything here has to be where it will still be tomorrow, and
  * nothing of the shell that installs it is written but where the programs are.
  */
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, sep } from "node:path";
 import { findProgram } from "./programs.js";
 import { run } from "./run.js";
 import { STOP_MS } from "./server.js";
+import { CLAUDE_VARIABLE } from "./sessions.js";
 
 /** Its name for launchd, and that of its file. */
 export const LABEL = "com.ramon-sg.topics-board";
@@ -58,6 +60,8 @@ export interface AgentPlaces {
   cli: string;
   log: string;
   path: string;
+  /** The folder of Claude Code, if the person has it in another place. */
+  claude?: string | null;
 }
 
 /**
@@ -89,6 +93,12 @@ export function plistOf(places: AgentPlaces): string {
     places.path,
   ].map((value) => `<string>${escapeXml(value)}</string>`);
 
+  const claude = places.claude
+    ? `
+    <key>${CLAUDE_VARIABLE}</key>
+    <string>${escapeXml(places.claude)}</string>`
+    : "";
+
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -104,7 +114,7 @@ export function plistOf(places: AgentPlaces): string {
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    ${path}
+    ${path}${claude}
   </dict>
   <key>RunAtLoad</key>
   <true/>
@@ -135,10 +145,57 @@ export function plistOf(places: AgentPlaces): string {
  * @example pathIn(plistOf(places)) // "/opt/homebrew/bin:/usr/bin:…"
  */
 export function pathIn(plist: string): string {
-  const [, written] =
-    /<key>PATH<\/key>\s*<string>([^<]*)<\/string>/u.exec(plist) ?? [];
+  return valueIn(plist, "PATH") ?? BARE_PATH;
+}
 
-  return (written ?? BARE_PATH)
+/**
+ * The folder of Claude Code written in the file of the LaunchAgent.
+ * @param plist - The file.
+ * @returns It; null if it is the usual one.
+ * @example claudeIn(plistOf(places)) // null
+ */
+export function claudeIn(plist: string): string | null {
+  return valueIn(plist, CLAUDE_VARIABLE);
+}
+
+/**
+ * The folder of Claude Code that the person chose for a terminal.
+ * @param env - Of the terminal.
+ * @param onBad - Gets what it says when that is not a folder any program would find.
+ * @returns It; null if there is none that can be used.
+ * @example chooseClaude(process.env, console.warn)
+ */
+export function chooseClaude(
+  env: NodeJS.ProcessEnv,
+  onBad: (folder: string) => void,
+): string | null {
+  const folder = env[CLAUDE_VARIABLE];
+  if (!folder) return null;
+  const found = isAbsolute(folder)
+    ? statSync(folder, { throwIfNoEntry: false })
+    : undefined;
+
+  if (found?.isDirectory()) return folder;
+  onBad(folder);
+
+  return null;
+}
+
+/**
+ * A variable written in the file of the LaunchAgent.
+ * @param plist - The file.
+ * @param name - Which one.
+ * @returns Its value; null if it is not there.
+ */
+function valueIn(plist: string, name: string): string | null {
+  const [, written] =
+    new RegExp(`<key>${name}</key>\\s*<string>([^<]*)</string>`, "u").exec(
+      plist,
+    ) ?? [];
+
+  if (written === undefined) return null;
+
+  return written
     .replaceAll("&apos;", "'")
     .replaceAll("&quot;", '"')
     .replaceAll("&gt;", ">")

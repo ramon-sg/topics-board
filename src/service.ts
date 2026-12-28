@@ -22,7 +22,9 @@ import { boardFile, homeOf, readConfig, updateConfig } from "./config.js";
 import { healthOf, isHeldBy, isTaken } from "./health.js";
 import { Installed, versionIn, type Copy, type Placed } from "./installed.js";
 import {
+  chooseClaude,
   chooseRuntime,
+  claudeIn,
   escapeXml,
   EXIT_SECONDS,
   isVersioned,
@@ -41,6 +43,7 @@ import { programsOf, type Programs } from "./programs.js";
 import { LinkError, linkNow } from "./publish.js";
 import { run } from "./run.js";
 import { textOf } from "./service-error.js";
+import { CLAUDE_VARIABLE, claudeFolder } from "./sessions.js";
 import { uncut } from "./signals.js";
 
 /** What can be done with the service. */
@@ -196,7 +199,7 @@ class Service {
   async #install(): Promise<number> {
     const { env, say, warn, source = OWN_PACKAGE } = this.#command;
     const loaded = await this.#own();
-    const agentEnv = this.#envWith(pathIn(""));
+    const agentEnv = this.#envWith("");
     const { port, startAtLogin } = readConfig(agentEnv);
     const stranger = this.#installed.stranger(versionIn(source) ?? "");
     if (stranger !== null) throw new ServiceError(texts.notOurs(stranger));
@@ -207,7 +210,11 @@ class Service {
 
     const { path, missing, versioned } = pathOf(env);
     const cli = this.#installed.cli();
-    const plist = plistOf({ runtime, cli, log: this.#log, path });
+    const claude = chooseClaude(env, (folder) => {
+      warn(texts.badClaude(folder));
+    });
+
+    const plist = plistOf({ runtime, cli, log: this.#log, path, claude });
     const before: Before = {
       loaded,
       startAtLogin,
@@ -327,7 +334,7 @@ class Service {
   /** Puts `startAtLogin` back to false. If it cannot, it is told and nothing else stops. */
   async #turnOff(): Promise<void> {
     try {
-      await updateConfig(this.#envWith(pathIn("")), { startAtLogin: false });
+      await updateConfig(this.#envWith(""), { startAtLogin: false });
     } catch {
       this.#command.warn(texts.settingsLeft);
     }
@@ -352,7 +359,7 @@ class Service {
     // NOTE: said before the settings, which may fail and do not undo it.
     say(wasThere ? texts.removed : texts.notInstalled);
     if (wasThere) say(texts.linkStays);
-    const agentEnv = this.#envWith(pathIn(""));
+    const agentEnv = this.#envWith("");
     if (wasThere || readConfig(agentEnv).startAtLogin) {
       await updateConfig(agentEnv, { startAtLogin: false });
     }
@@ -376,7 +383,7 @@ class Service {
       return 1;
     }
 
-    const env = this.#envWith(pathIn(plist));
+    const env = this.#envWith(plist);
     const programs = programsOf(env);
     const { port } = readConfig(env);
     const answering = await healthOf(port);
@@ -386,6 +393,7 @@ class Service {
     say(texts.port(port, answering));
     say(await this.#linkText(port, programs));
     say(texts.log(this.#log));
+    say(texts.claude(claudeFolder(env)));
     for (const name of PROGRAMS) say(texts.program(name, programs.find(name)));
     await this.#sayGh(programs);
 
@@ -470,17 +478,19 @@ class Service {
 
   /**
    * The environment launchd gives to the panel.
-   * @param path - The `PATH` of the file.
+   * @param plist - The file of the LaunchAgent; empty for what launchd gives by itself.
    * @returns It: nothing else of this shell.
    */
-  #envWith(path: string): NodeJS.ProcessEnv {
+  #envWith(plist: string): NodeJS.ProcessEnv {
     const { env } = this.#command;
     const given = GIVEN.filter((name) => env[name] !== undefined);
+    const claude = claudeIn(plist);
 
     return {
       HOME: this.#home,
       ...Object.fromEntries(given.map((name) => [name, env[name]])),
-      PATH: path,
+      ...(claude !== null && { [CLAUDE_VARIABLE]: claude }),
+      PATH: pathIn(plist),
     };
   }
 

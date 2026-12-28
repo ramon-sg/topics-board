@@ -3,7 +3,7 @@
  * repo in a terminal. What the page saw may be old, so everything is read again right before.
  */
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { buildBoard, isUntaken, type Board, type Card } from "./board.js";
 import type { TerminalJob } from "./cmux.js";
 import type { Config } from "./config.js";
@@ -15,6 +15,7 @@ import {
   type Place,
 } from "./places.js";
 import type { Programs } from "./programs.js";
+import { CLAUDE_VARIABLE } from "./sessions.js";
 import type { Starting } from "./starting.js";
 import { assertId, openTerminal, TerminalError } from "./terminal.js";
 
@@ -41,6 +42,9 @@ export type ResumeReason = "starting" | "no-guard" | "not-open";
 
 /** The settings of claude-repo-guard, which are there if the repo has it. */
 const GUARD = join(".claude", "repo-guard.config.json");
+
+/** What runs a program with a variable, and becomes it. */
+const ENV = "/usr/bin/env";
 
 /** A name of a branch that means nothing to a shell or to the flags of a command. */
 const PLAIN_BRANCH = /^[\w][\w./+#-]*$/u;
@@ -114,7 +118,13 @@ async function openFlow(
     (async (terminal, settings) =>
       openTerminal(terminal, settings, { programs }));
 
-  const argv = [flow.file, ...flow.args, ...args];
+  // NOTE: the shell of a terminal does not get the environment of the panel.
+  const claude = programs.env[CLAUDE_VARIABLE] ?? "";
+  const shared = isAbsolute(claude)
+    ? [ENV, `${CLAUDE_VARIABLE}=${claude}`]
+    : [];
+
+  const argv = [...shared, flow.file, ...flow.args, ...args];
   await open({ cwd: checkout, argv, name: id, group }, config);
 }
 

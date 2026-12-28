@@ -76,6 +76,26 @@ const session = (cwd, name = "list") => ({
   startedAt: 1,
 });
 
+test("the agent gets the folder of Claude that the panel reads", async (context) => {
+  const s = setup(context);
+  const programs = {
+    ...s.programs,
+    env: { ...s.programs.env, CLAUDE_CONFIG_DIR: "/work/my claude" },
+  };
+  const from = s.read([topic("list")]);
+  await s.start(from, from, "list", { programs });
+  assert.deepEqual(s.jobs[0].argv.slice(0, 2), [
+    "/usr/bin/env",
+    "CLAUDE_CONFIG_DIR=/work/my claude",
+  ]);
+
+  // NOTE: one that is relative says a different folder in each place.
+  programs.env.CLAUDE_CONFIG_DIR = "claude";
+  s.starting.end(KEY);
+  await s.start(from, from, "list", { programs });
+  assert.notEqual(s.jobs[1].argv[0], "/usr/bin/env");
+});
+
 test("starts in the main checkout with the pinned issue-flow", async (context) => {
   const s = setup(context);
 
