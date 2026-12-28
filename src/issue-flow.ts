@@ -26,6 +26,8 @@ import { run } from "./run.js";
 export interface IssueFlow {
   file: string;
   args: string[];
+  /** The one that is pinned. */
+  version: string;
 }
 
 /** It cannot be run. */
@@ -63,16 +65,24 @@ const TEMPORARY = /^\.\d.*-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 /** The settings of bun beside each install: they replace those of any project. */
 const BUN_SETTINGS = "bunfig.toml";
 
+/** How long a failed install is not tried again: each try may take long. */
+const FAILED_MS = 300_000;
+
+/** When each install failed in this process, by its folder. */
+const failures = new Map<string, number>();
+
 /** The installs going on in this process, by their folder. */
 const installing = new Map<string, Promise<boolean>>();
 
 /**
- * Whether a version comes before the first one that works. What follows a hyphen is ignored.
+ * Whether a version comes before another. What follows a hyphen is ignored.
  * @param version - An exact version.
+ * @param first - The other one.
  * @returns True if so.
+ * @example isBefore("0.9.1", "0.10.0") // true
  */
-function isTooOld(version: string): boolean {
-  const [mine, oldest] = [version, OLDEST].map((one) =>
+export function isBefore(version: string, first: string): boolean {
+  const [mine, oldest] = [version, first].map((one) =>
     (one.split("-")[0] ?? "").split(".").map(Number),
   );
 
@@ -107,7 +117,7 @@ function pinnedVersion(
     return { problem: messages.repos.badRunner(repo) };
   }
 
-  return isTooOld(version)
+  return isBefore(version, OLDEST)
     ? { problem: messages.repos.oldFlow(repo, version, OLDEST) }
     : { version };
 }
@@ -367,6 +377,11 @@ export async function issueFlow(
 
   const folder = join(cache, version);
   if (!isInstalled(folder, version)) {
+    const failed = { problem: messages.repos.installFailed(repo, version) };
+    if (Date.now() - (failures.get(folder) ?? -Infinity) < FAILED_MS) {
+      return failed;
+    }
+
     const installer = installerOf(version, programs);
     if (installer === null) {
       return { problem: messages.repos.noProgram(repo, "npm") };
@@ -378,8 +393,11 @@ export async function issueFlow(
     installing.set(folder, going);
     const isThere = await going;
     installing.delete(folder);
+    failures.delete(folder);
     if (!isThere) {
-      return { problem: messages.repos.installFailed(repo, version) };
+      failures.set(folder, Date.now());
+
+      return failed;
     }
   }
 
@@ -390,5 +408,5 @@ export async function issueFlow(
     ? [`--config=${join(folder, BUN_SETTINGS)}`, "--env-file=/dev/null", cli]
     : [cli];
 
-  return { file: runtime.file, args };
+  return { file: runtime.file, args, version };
 }

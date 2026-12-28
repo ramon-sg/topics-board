@@ -22,8 +22,9 @@ const ABSOLUTE = /(?<![\w./@~-])\/(?!\/)[^\s«»"'`,;)]*[^\s«»"'`,;).:]/gu;
  * @param text - A problem.
  * @param home - The home folder, shown as `~`.
  * @returns It, with nothing of where things are but what is under `~`.
+ * @example withoutPaths("No se lee /home/ana/x", "/home/ana") // "No se lee ~/x"
  */
-function withoutPaths(text: string, home: string): string {
+export function withoutPaths(text: string, home: string): string {
   return withoutHome(text, home)
     .replaceAll(SETTINGS_FILE, "board.json")
     .replaceAll(ABSOLUTE, messages.repos.somePath);

@@ -1,0 +1,49 @@
+/**
+ * @file The files of the page. They travel in `bundle/web`, beside the program, and are read
+ * once at the start. A request only chooses among these names: no path comes from it.
+ */
+import { readFileSync } from "node:fs";
+
+/** Where they are, both from `dist/` and from `bundle/`. */
+const FOLDER = new URL("../bundle/web/", import.meta.url);
+
+/** Which file each address gives. To add one, add its line here. */
+const FILES: Record<string, string> = {
+  "/": "index.html",
+  "/app.css": "app.css",
+};
+
+/** What each kind of file is served as. */
+const TYPES: Record<string, string> = {
+  html: "text/html; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  json: "application/json; charset=utf-8",
+  webmanifest: "application/manifest+json; charset=utf-8",
+  svg: "image/svg+xml",
+  png: "image/png",
+  woff2: "font/woff2",
+};
+
+/** A file, ready to be sent. */
+export interface PageFile {
+  type: string;
+  body: Buffer;
+}
+
+/**
+ * Reads the files of the page.
+ * @returns Them, by their address.
+ * @throws Error if one is missing or nobody knows its type: the package is broken.
+ * @example readFiles().get("/")?.type // "text/html; charset=utf-8"
+ */
+export function readFiles(): ReadonlyMap<string, PageFile> {
+  return new Map(
+    Object.entries(FILES).map(([address, name]) => {
+      const type = TYPES[name.split(".").at(-1) ?? ""];
+      if (type === undefined) throw new Error(`${name}: ?`);
+
+      return [address, { type, body: readFileSync(new URL(name, FOLDER)) }];
+    }),
+  );
+}

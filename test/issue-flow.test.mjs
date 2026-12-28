@@ -125,7 +125,11 @@ test("without npm, bun installs it and node still runs it", async (context) => {
   });
 
   assert.equal(s.installs()[0][0], "bun");
-  assert.deepEqual(flow, { file: join(s.bin, "node"), args: [cliOf(s)] });
+  assert.deepEqual(flow, {
+    file: join(s.bin, "node"),
+    args: [cliOf(s)],
+    version: "0.10.0",
+  });
 });
 
 test("an install that is not only the user's is never run", async (context) => {
@@ -206,14 +210,25 @@ test("what an interrupted install left is deleted once it is old", async (contex
   );
 });
 
-test("a failed install is a problem, leaves nothing and is tried again", async (context) => {
+test("a failed install is a problem, leaves nothing and is tried again after five minutes", async (context) => {
   const s = sandbox(context);
   const path = s.repo("widgets", "");
+  const now = Date.now;
+  let later = 0;
+  context.after(() => (Date.now = now));
+  Date.now = () => now() + later;
   for (const script of ["exit 1", "exit 0", "mkdir -p node_modules; exit 1"]) {
     s.onInstall(script);
     const failed = await issueFlow("acme/widgets", path, s.programs);
     assert.match(failed.problem, /No se pudo instalar issue-flow 0\.10\.0/);
     assert.deepEqual(readdirSync(s.cache), []);
+
+    const { length } = s.installs();
+    later += 290_000;
+    const soon = await issueFlow("acme/api", path, s.programs);
+    assert.match(soon.problem, /No se pudo instalar .* acme\/api/);
+    assert.equal(s.installs().length, length);
+    later += 10_000;
   }
 
   s.onInstall(s.normalInstall);

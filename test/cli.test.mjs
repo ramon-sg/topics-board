@@ -1,10 +1,12 @@
 // Tests of the command line, as built and as bundled, and of what the package publishes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mac } from "./fake-mac.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const own = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
@@ -33,8 +35,14 @@ for (const args of [["--help"], ["-h"], []]) {
   });
 }
 
-for (const args of [["--nope"], ["serve"]]) {
-  test(`${args[0]} is bad usage`, () => {
+for (const args of [
+  ["--nope"],
+  ["nope"],
+  ["serve", "more"],
+  ["--port", "5000"],
+  ["serve", "--port"],
+]) {
+  test(`${args.join(" ")} is bad usage`, () => {
     const result = run("dist/cli.js", ...args);
 
     assert.equal(result.status, 2);
@@ -55,7 +63,82 @@ test("the package has the bundle and no runtime dependencies", () => {
     "LICENSE",
     "README.md",
     "bundle/cli.js",
+    "bundle/web/app.css",
+    "bundle/web/index.html",
     "package.json",
   ]);
   assert.equal(own.dependencies, undefined);
+});
+
+for (const port of ["80", "65536", "-1", "4e3", ""]) {
+  test(`serve does not take port ${JSON.stringify(port)}`, () => {
+    const result = run("dist/cli.js", "serve", `--port=${port}`);
+
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /1024 a 65535/);
+  });
+}
+
+// NOTE: with false `cmux` and `tailscale`, first in the PATH: never the real ones.
+function serve(context, cli, port) {
+  const s = mac(context);
+  s.script("tailscale", "exit 1");
+  const env = {
+    HOME: join(s.tmp, "home"),
+    PATH: `${s.bin}:/usr/bin:/bin`,
+  };
+  const child = spawn(
+    process.execPath,
+    [join(ROOT, cli), "serve", "--port", String(port)],
+    { env },
+  );
+  context.after(() => child.kill("SIGKILL"));
+  const got = { child, out: "", err: "" };
+  child.stdout.on("data", (chunk) => (got.out += chunk));
+  child.stderr.on("data", (chunk) => (got.err += chunk));
+  got.end = new Promise((resolve) => child.on("close", resolve));
+  got.ready = new Promise((resolve, reject) => {
+    child.stdout.on("data", () => {
+      const url = /http:\/\/127\.0\.0\.1:\d+/.exec(got.out)?.[0];
+      if (url !== undefined) resolve(url);
+    });
+    child.on("close", () => reject(new Error(got.err)));
+  });
+  got.ready.catch(() => {});
+  return got;
+}
+
+for (const [cli, signal] of [
+  ["dist/cli.js", "SIGTERM"],
+  ["bundle/cli.js", "SIGINT"],
+]) {
+  test(`${cli} serve answers until ${signal}`, async (context) => {
+    const panel = serve(context, cli, 0);
+    const url = await panel.ready;
+
+    const health = await (await fetch(`${url}/api/health`)).json();
+    assert.deepEqual(health, { ok: true, version: own.version });
+    const page = await (await fetch(url)).text();
+    assert.match(page, /<title>Temas<\/title>/);
+    const board = await (await fetch(`${url}/api/board`)).json();
+    assert.deepEqual([board.cards, board.settings.port], [[], 4780]);
+
+    panel.child.kill(signal);
+    assert.equal(await panel.end, 0);
+  });
+}
+
+test("a busy port ends with 1, says what to do and no other is tried", async (context) => {
+  const other = createServer();
+  await new Promise((resolve) => other.listen(0, "127.0.0.1", resolve));
+  context.after(() => other.close());
+  const { port } = other.address();
+  const panel = serve(context, "dist/cli.js", port);
+
+  assert.equal(await panel.end, 1);
+  assert.equal(panel.out, "");
+  assert.match(
+    panel.err,
+    new RegExp(`El puerto ${port} está ocupado.*board\\.json`),
+  );
 });

@@ -53,8 +53,9 @@ class RepoError extends Error {}
  * Why `issue-flow` failed, in its own words.
  * @param stderr - What it wrote.
  * @returns Its lines as one, without passwords; empty if it said nothing itself.
+ * @example reasonOf("issue-flow: no hay red\n") // "issue-flow: no hay red"
  */
-function reasonOf(stderr: string): string {
+export function reasonOf(stderr: string): string {
   return stderr
     .replaceAll(TERMINAL_CODES, "")
     .split(/[\r\n]+/u)

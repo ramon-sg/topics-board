@@ -2,9 +2,12 @@
 
 /** The texts. */
 export const messages = {
-  help: `Uso: topics-board [opciones]
+  help: `Uso: topics-board <comando> [opciones]
 
 Panel local de los temas de issue-flow.
+
+Comandos:
+  serve [--port <n>]  Abre el panel en este equipo, en el puerto de board.json.
 
 Opciones:
   -h, --help  Muestra esta ayuda.
@@ -20,6 +23,8 @@ Opciones:
       `En ${file}, «${field}» tiene que ser ${expected}.`,
     unwritable: (file: string, reason: string): string =>
       `No se puede escribir ${file}: ${reason}`,
+    unknownRepo: (repo: string): string =>
+      `${repo} no está en board.json. Agrégalo con issue-flow topics setup en ese repo.`,
     busy: (lock: string): string =>
       `Otro proceso está escribiendo la configuración. Prueba de nuevo; si no hay ninguno, borra la carpeta ${lock}.`,
   },
@@ -83,6 +88,9 @@ Opciones:
       "La carpeta de topics-board en la caché no es solo tuya, y otro podría cambiar lo que se corre. Bórrala y vuelve a intentar.",
   },
   start: {
+    done: "Se abrió su terminal. La sesión aparece en unos segundos.",
+    unknown:
+      "No se sabe si se abrió la terminal. Míralo en cmux antes de volver a intentar.",
     full: "Cupo completo. Cierra un tema o sube el cupo en Ajustes.",
     starting: "Ya se está abriendo.",
     "no-guard":
@@ -106,6 +114,47 @@ Opciones:
     busy: "Su worktree ya no está, pero la terminal sigue abierta: algo corre en ella o cmux no respondió.",
     noProcesses:
       "No se tocó nada: no se pudo ver qué procesos corren en su worktree.",
+  },
+  decisions: {
+    old: (repo: string, version: string, oldest: string): string =>
+      `Las decisiones de un tema necesitan issue-flow ${oldest} o posterior, y ${repo} usa ${version}. Actualízalo con agent-kitchen apply en ese repo.`,
+    timeout: "Leer las decisiones tardó demasiado. Vuelve a intentar.",
+    failed: (reason: string): string =>
+      `No se pudieron leer las decisiones${reason && `: ${reason}`}. Vuelve a intentar.`,
+    badShape:
+      "Las decisiones no tienen la forma esperada. Actualiza topics-board y el issue-flow de ese repo.",
+    noRepo: "No se encuentra el repo de ese tema en este equipo.",
+  },
+  server: {
+    listening: (url: string): string => `Panel en ${url}`,
+    portBusy: (port: number): string =>
+      `El puerto ${port} está ocupado. Si el panel ya está abierto, úsalo en http://127.0.0.1:${port}. Si es otro programa, ciérralo o cambia «port» en board.json.`,
+    noListen: (port: number, code: string): string =>
+      `No se pudo abrir el panel en el puerto ${port} (${code}). Cambia «port» en board.json.`,
+    badPort: "El puerto tiene que ser un número entero de 1024 a 65535.",
+    forbidden:
+      "Este panel solo responde a su dueño, desde este Mac o por Tailscale.",
+    badRequest: "No se entiende ese pedido.",
+    notFound: "Eso no existe en el panel.",
+    notAllowed: "Eso no se puede pedir así.",
+    unknownTopic: "Ese tema ya no está en el panel. Actualízalo.",
+    tooLarge: "El pedido es demasiado grande.",
+    slowBody: "El pedido tardó demasiado en llegar.",
+    badJson: "El pedido no trae un JSON válido.",
+    failed: "Algo falló en el panel. Vuelve a intentar.",
+    stopping: "El panel se está cerrando.",
+    tooManyClients:
+      "Hay demasiadas ventanas mirando el panel. Cierra alguna y vuelve a intentar.",
+    otherAction: "Ya se está haciendo otra cosa con ese tema. Espera un poco.",
+    noPreview: "Todavía no se puede ver qué se borraría al cerrar.",
+    saved: "Guardado.",
+    freeFromMac:
+      "El modo libre deja a Claude trabajar sin pedir permiso, y solo se activa desde el Mac.",
+    unknownSetting: (field: string): string =>
+      `«${field}» no se puede cambiar desde el panel.`,
+    badSetting: (field: string, expected: string): string =>
+      `«${field}» tiene que ser ${expected}.`,
+    noChange: "El pedido no trae nada que cambiar.",
   },
   expected: {
     integer: (min: number, max: number): string =>

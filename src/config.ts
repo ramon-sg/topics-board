@@ -26,10 +26,10 @@ import { tryLock } from "./lock.js";
 import { messages } from "./messages.js";
 
 /** The terminals a topic can open in. */
-const TERMINALS = ["auto", "cmux", "default"] as const;
+export const TERMINALS = ["auto", "cmux", "default"] as const;
 
 /** How much Claude may do without asking in a repo. */
-const PERMISSIONS = ["auto", "free"] as const;
+export const PERMISSIONS = ["auto", "free"] as const;
 
 /** A repo of this computer. */
 export interface RepoConfig {
@@ -54,6 +54,12 @@ export interface Config {
 /** The settings that are changed from here: all but the repos. */
 export type Settings = Omit<Config, "repos" | "repoProblems">;
 
+/** What may be changed at once. */
+export type ConfigChange = Partial<Settings> & {
+  /** Those of some repos that are already in the file. */
+  permissions?: Record<string, RepoConfig["permissions"]>;
+};
+
 /** The file cannot be used as it is; the message says why. */
 export class ConfigError extends Error {}
 
@@ -67,13 +73,13 @@ const DEFAULTS: Settings = {
 };
 
 /** The most topics worked on at once. */
-const MAX_SLOTS = 20;
+export const MAX_SLOTS = 20;
 
 /** The lowest port a user may listen on. */
-const MIN_PORT = 1024;
+export const MIN_PORT = 1024;
 
 /** The highest port there is. */
-const MAX_PORT = 65_535;
+export const MAX_PORT = 65_535;
 
 /** How many links a symlink is followed through before it counts as a loop. */
 const LINKS = 40;
@@ -428,8 +434,39 @@ async function locked<T>(file: string, body: () => T): Promise<T> {
 }
 
 /**
- * Changes settings in the file and keeps everything else as written. The repos and any key
- * that is not a setting are ignored in the change.
+ * The repos of the file with other permissions, and all else in them as written.
+ * @param written - What the file says of them.
+ * @param permissions - The new ones.
+ * @returns A copy.
+ * @throws ConfigError if a repo is not there.
+ */
+function withPermissions(
+  written: unknown,
+  permissions: NonNullable<ConfigChange["permissions"]>,
+): Record<string, unknown> {
+  const repos = isObject(written) ? written : {};
+  const changes = new Map<string, unknown>();
+  for (const [repo, value] of Object.entries(permissions)) {
+    const key = repoKey(repos, repo);
+    const entry = key === undefined ? null : repos[key];
+    if (key === undefined || !isObject(entry)) {
+      throw new ConfigError(messages.config.unknownRepo(repo));
+    }
+
+    changes.set(key, { ...entry, permissions: value });
+  }
+
+  return Object.fromEntries(
+    Object.entries(repos).map(([key, entry]) => [
+      key,
+      changes.get(key) ?? entry,
+    ]),
+  );
+}
+
+/**
+ * Changes settings in the file and keeps everything else as written. Of the repos only the
+ * permissions change; any key that is not a setting is ignored.
  * @param env - The environment, which says where the file and the home are.
  * @param change - The settings to write.
  * @returns The file as it is now.
@@ -439,9 +476,10 @@ async function locked<T>(file: string, body: () => T): Promise<T> {
  */
 export async function updateConfig(
   env: NodeJS.ProcessEnv,
-  change: Partial<Settings>,
+  change: ConfigChange,
 ): Promise<Config> {
   const file = boardFile(env);
+  const { permissions } = change;
   const settings = Object.fromEntries(
     Object.entries(change).filter(
       ([key, value]) => Object.hasOwn(DEFAULTS, key) && value !== undefined,
@@ -450,7 +488,15 @@ export async function updateConfig(
 
   try {
     return await locked(file, () => {
-      const data = { ...readData(file), ...settings };
+      const written = readData(file);
+      const data = {
+        ...written,
+        ...settings,
+        ...(permissions !== undefined && {
+          repos: withPermissions(written.repos, permissions),
+        }),
+      };
+
       const config = configOf(data, file, env);
       writeData(file, data);
 
