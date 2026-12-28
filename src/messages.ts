@@ -123,6 +123,8 @@ Opciones:
     unpushed:
       "No se tocó su worktree: tiene commits que no están en GitHub, o no se pudo comprobar.",
     locked: "No se tocó nada: alguien bloqueó su worktree a mano.",
+    started:
+      "No se tocó nada: su worktree lo tiene una sesión que se abrió fuera del panel. Ciérrala en su terminal y vuelve a intentar.",
     own: "No se tocó nada: el panel corre dentro de su worktree.",
     working:
       "Ahí hay una sesión de Claude trabajando, o no se sabe si trabaja. Su worktree y su terminal siguen ahí.",

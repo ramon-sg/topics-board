@@ -773,6 +773,9 @@ test("ends the issue-flow that opened the session, after the session", async (co
     `${FLOW} --free`,
     `bun --config=/x y/bunfig.toml --env-file=/dev/null ${CLI} issue start 7 --resume feat/list`,
     "node /x/_npx/1/node_modules/.bin/issue-flow topics start list",
+    `node ${CLI} issue start --free 7 --yes`,
+    `node ${CLI} issue start --resume feat/list -y --lang=es 7`,
+    `node ${CLI} topics start --free list`,
   ]) {
     const s = setup(context);
     const { claude, flow } = await s.launched({ command });
@@ -928,7 +931,6 @@ for (const command of [
   `node --eval=1 ${CLI} topics start list`,
   `node ${CLI} topics list`,
   "node /x/issue-flow topics start list",
-  "claude --resume issue-flow",
   `/bin/zsh -c ${FLOW}`,
 ]) {
   stops(`a lock whose pid now runs ${command}`, "locked", async (s, child) => {
@@ -937,6 +939,34 @@ for (const command of [
     s.lock(other.pid);
   });
 }
+// NOTE: starts that are not of this topic, which has the issue 7 and the id `list`.
+for (const order of [
+  "issue start 8",
+  "issue start --free 8 --yes",
+  "issue start 77",
+  "issue start --resume 7 8",
+  "issue start --resume 7",
+  "issue start 7 8",
+  "issue start",
+  "topics start other",
+  "topics start --free other",
+  "topics start 7",
+  "issue start list",
+]) {
+  stops(`a start with «${order}»`, "started", async (s, child) => {
+    s.writeSession("1.json", { pid: child.pid, cwd: s.wt, status: "idle" });
+    const other = await s.start(s.main, { command: `node ${CLI} ${order}` });
+    s.lock(other.pid);
+  });
+}
+stops("a Claude that runs in another folder", "started", async (s) => {
+  const other = await s.start(s.main, { command: "claude --continue" });
+  s.lock(0, `claude session list (pid ${other.pid})`);
+});
+test("a start outside the panel is not told as a lock set by hand", () => {
+  assert.match(messages.close.started, /fuera del panel/);
+  assert.doesNotMatch(messages.close.started, /a mano/);
+});
 stops("a lock of issue-flow without its pid at the end", "locked", (s) =>
   s.lock(0, "claude session issue-flow"),
 );
@@ -953,7 +983,7 @@ stops("a lock of another program that runs", "locked", async (s) => {
   const other = await s.start(s.main, { command: FLOW });
   s.lock(0, `claude session agent ${other.pid}`);
 });
-stops("a lock of an ancestor of the panel", "locked", async (s) => {
+stops("a lock of an ancestor of the panel", "started", async (s) => {
   const { flow } = await s.launched();
   const { list } = s.processes;
   s.processes.list = async () =>
@@ -961,7 +991,7 @@ stops("a lock of an ancestor of the panel", "locked", async (s) => {
       one.pid === process.pid ? { ...one, ppid: flow.pid } : one,
     );
 });
-stops("a lock of a process of another user", "locked", async (s) => {
+stops("a lock of a process of another user", "started", async (s) => {
   const { flow } = await s.launched();
   const { list } = s.processes;
   s.processes.list = async () =>
@@ -1085,6 +1115,30 @@ test("never the main checkout, even if the data says it is a worktree", async (c
     assert.equal(await s.close(), "kept", path);
   }
   await s.untouched(child);
+});
+
+test("the worktree of a branch that stays is not of the topic: only its terminal closes", async (context) => {
+  const s = setup(context);
+  s.git(s.main, "switch", "-c", "other");
+  s.git(s.main, "worktree", "remove", "--force", s.wt);
+  s.git(s.main, "worktree", "add", s.wt, "main");
+  s.git(s.main, "remote", "set-head", "origin", "main");
+  s.setTopic({
+    prs: [
+      pr({
+        state: "MERGED",
+        mergedAt: "2027-01-10T09:00:00Z",
+        branch: "main",
+      }),
+    ],
+  });
+  const child = await s.start(s.wt);
+
+  assert.equal(await s.close(), null);
+  assert.ok(existsSync(s.wt));
+  assert.ok(s.isUp(child));
+  assert.deepEqual(s.signals, []);
+  assert.equal(s.pruned(), null);
 });
 
 test("a worktree named by a link is the one it leads to", async (context) => {

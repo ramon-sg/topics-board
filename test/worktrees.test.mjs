@@ -46,9 +46,38 @@ test("lists the worktrees apart from the main checkout", async (context) => {
     path: list,
     branch: "feat/list",
     lock: null,
+    pushedAt: null,
   });
+  assert.equal(read.defaultBranch, null);
   assert.equal(byPath.get(cart).lock, "en uso");
-  assert.deepEqual(byPath.get(loose), { path: loose, branch: null, lock: "" });
+  assert.deepEqual(byPath.get(loose), {
+    path: loose,
+    branch: null,
+    lock: "",
+    pushedAt: null,
+  });
+});
+
+test("knows the default branch and when what is pushed was committed", async (context) => {
+  const s = sandbox(context);
+  const origin = join(s.tmp, "origin.git");
+  const list = join(s.tmp, "list");
+  s.git("init", "--bare", "-b", "main", origin);
+  s.git("remote", "add", "origin", origin);
+  s.git("push", "origin", "main");
+  s.git("remote", "set-head", "origin", "main");
+  s.git("worktree", "add", "-b", "feat/list", list);
+  const at = async () =>
+    (await readCheckout(s.main, s.programs)).worktrees[0].pushedAt;
+
+  assert.equal(await at(), null);
+  s.git("push", "origin", "feat/list");
+  const pushed = await at();
+  assert.ok(Math.abs(Date.now() - pushed) < 60_000);
+  s.git("-C", list, "commit", "--allow-empty", "-m", "more");
+  assert.equal(await at(), null);
+  const { defaultBranch } = await readCheckout(s.main, s.programs);
+  assert.equal(defaultBranch, "main");
 });
 
 test("a folder that is not a checkout gives null", async (context) => {

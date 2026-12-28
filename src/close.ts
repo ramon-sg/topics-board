@@ -6,6 +6,7 @@
 import { existsSync } from "node:fs";
 import { buildBoard, type Card } from "./board.js";
 import { closeWorkspace, CMUX_TIMES } from "./cmux.js";
+import { startedBy } from "./flow-command.js";
 import { issueFlow, type IssueFlow } from "./issue-flow.js";
 import { dirtOf, isUnpushed, leftBranch, type MergedPrs } from "./loss.js";
 import { messages } from "./messages.js";
@@ -19,6 +20,7 @@ import { assertId } from "./terminal.js";
 import {
   endAll,
   FIRST_PID,
+  isClaudeCommand,
   lookAt,
   runningIn,
   sessionsIn,
@@ -39,6 +41,8 @@ export type CloseReason =
   | "unpushed"
   /** Someone locked its worktree by hand; nothing was touched. */
   | "locked"
+  /** A session started outside the panel has its worktree; nothing was touched. */
+  | "started"
   /** The panel runs in its worktree; nothing was touched. */
   | "own"
   /** A Claude session there is, or may be, at work; its worktree was not deleted. */
@@ -54,6 +58,9 @@ interface Target {
   branch: string | null;
   /** The main checkout of its repo. */
   main: string;
+  /** The id of the topic and the number of its issue: what its own start names. */
+  id: string;
+  issue: number | null;
   merged: MergedPrs;
 }
 
@@ -71,8 +78,8 @@ type LockState =
   /** Nobody, or a process that is gone or runs in the worktree and ends with the rest. */
   | { is: "free" }
   | { is: "launcher"; launcher: Launcher }
-  /** A person, or a process that must not be ended. */
-  | { is: "held" };
+  /** A person, or a process that must not be ended: why it is told so. */
+  | { is: "held"; reason: "locked" | "started" };
 
 const TIMES: CloseTimes = { ...CMUX_TIMES, exitMs: 5000 };
 
@@ -84,14 +91,6 @@ const FLOW_LOCK = /^claude session issue-flow (\d+)$/u;
 
 /** The one Claude sets itself on the worktrees it makes. */
 const CLAUDE_LOCK = /^claude session \S+ \(pid (\d+)\)$/u;
-
-/**
- * The command of an `issue-flow` starting work: node or bun, the flags the panel gives, the
- * program by its path in a package and the order. The path may have spaces, but none before a
- * `/`: that would be another argument.
- */
-const FLOW_COMMAND =
-  /^(?:\/(?:(?! \/).)*\/)?(?:node|bun)(?: --(?:config|env-file)=(?:(?! \/| --).)*)* \/(?:(?! \/).)*\/node_modules\/(?:@ramon-sg\/issue-flow\/bundle\/cli\.js|\.bin\/issue-flow) (?:topics start [a-z\d-]+|issue start \d+)(?: |$)/u;
 
 /** The topics being closed, by key. */
 const closing = new Map<string, Promise<CloseReason | null>>();
@@ -121,13 +120,32 @@ async function currentOf(
 }
 
 /**
+ * Whether a command is the start of a topic, by its id or by the number of its issue.
+ * @param command - It.
+ * @param target - The worktree of the topic.
+ * @returns True if so.
+ */
+function isStartOf(command: string, target: Target): boolean {
+  const started = startedBy(command);
+  if (started === null) return false;
+  const own = started.what === "topic" ? target.id : target.issue;
+
+  return own !== null && started.name === String(own);
+}
+
+/**
  * Whether a process may be ended although it runs outside the worktree: only the `issue-flow`
- * whose command is known, of this user, and never one this process comes from.
+ * that starts this topic, of this user, and never one this process comes from.
  * @param launcher - It, as its lock names it.
+ * @param target - The worktree of the topic.
  * @param running - What runs now.
  * @returns True if so.
  */
-function isEndable(launcher: Launcher, running: Running): boolean {
+function isEndable(
+  launcher: Launcher,
+  target: Target,
+  running: Running,
+): boolean {
   const { pid, command, lock } = launcher;
   const found = running.all.find((one) => one.pid === pid);
 
@@ -136,36 +154,37 @@ function isEndable(launcher: Launcher, running: Running): boolean {
     found?.uid === process.getuid?.() &&
     !running.line.has(pid) &&
     FLOW_LOCK.test(lock) &&
-    FLOW_COMMAND.test(command)
+    isStartOf(command, target)
   );
 }
 
 /**
  * Finds who has a worktree locked.
  * @param lock - What git says of it.
- * @param folder - The worktree.
+ * @param target - The worktree.
  * @param tools - What looks at processes.
  * @returns It.
  * @throws Error if the processes cannot be listed.
  */
 async function lockStateOf(
   lock: string | null,
-  folder: string,
+  target: Target,
   tools: Tools,
 ): Promise<LockState> {
   if (lock === null) return { is: "free" };
   const [, written] = FLOW_LOCK.exec(lock) ?? CLAUDE_LOCK.exec(lock) ?? [];
   const pid = Number(written ?? 0);
-  if (pid === 0) return { is: "held" };
-  const running = await runningIn(folder, tools);
+  if (pid === 0) return { is: "held", reason: "locked" };
+  const running = await runningIn(target.folder, tools);
   const isThere = running.all.some((one) => one.pid === pid);
   if (!isThere || running.pids.includes(pid)) return { is: "free" };
   const command = (await tools.processes.commandOf(pid)) ?? "";
   const launcher = { pid, command, lock };
 
-  return isEndable(launcher, running)
-    ? { is: "launcher", launcher }
-    : { is: "held" };
+  if (isEndable(launcher, target, running)) return { is: "launcher", launcher };
+  const isSession = startedBy(command) !== null || isClaudeCommand(command);
+
+  return { is: "held", reason: isSession ? "started" : "locked" };
 }
 
 /**
@@ -183,8 +202,8 @@ async function obstacleOf(
   const current = await currentOf(target, programs);
   if (typeof current === "string") return current;
   const { checkout, worktree } = current;
-  const state = await lockStateOf(worktree.lock, target.folder, tools);
-  if (state.is === "held") return "locked";
+  const state = await lockStateOf(worktree.lock, target, tools);
+  if (state.is === "held") return state.reason;
   const dirt = await dirtOf(worktree.path, checkout, programs, times.searchMs);
   if (dirt !== null) {
     if (dirt.nested !== null) tools.onNested?.(dirt.nested);
@@ -224,7 +243,7 @@ async function endLauncher(
   const list = async (): Promise<number[]> => {
     const running = await runningIn(target.folder, tools);
     const isSame =
-      isEndable(launcher, running) &&
+      isEndable(launcher, target, running) &&
       (await tools.processes.commandOf(pid)) === command;
 
     return isSame ? [pid] : [];
@@ -253,7 +272,7 @@ async function releaseLock(target: Target, tools: Tools): Promise<boolean> {
   if (typeof current === "string") return false;
   const { lock, path } = current.worktree;
   if (lock === null) return true;
-  const state = await lockStateOf(lock, target.folder, tools);
+  const state = await lockStateOf(lock, target, tools);
   if (state.is !== "free") return false;
   const { code } = await run(
     programs.find("git") ?? "git",
@@ -436,6 +455,8 @@ async function closableOf(
             folder: realPath(worktree.path),
             branch: worktree.branch,
             main: checkout,
+            id: topic.id,
+            issue: topic.issue?.number ?? null,
             merged: { repo, numbers: merged.map((pr) => pr.number) },
           },
   };

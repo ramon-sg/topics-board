@@ -160,6 +160,56 @@ function worktreeOf(
   return null;
 }
 
+/** The usual names of the branches that stay. */
+const LASTING =
+  /^(?:main|master|trunk|dev|develop|development|staging|stage|production|prod|(?:release|releases)(?:\/.*)?)$/iu;
+
+/**
+ * Whether the worktree of a finished topic is there for more than it: a PR may also be of a
+ * branch that stays, as the one that takes `develop` to `main`.
+ * @param worktree - It, on the branch of one of the topic's PRs.
+ * @param listed - The topic.
+ * @param topics - All of them.
+ * @param checkout - The repo where it is worked.
+ * @returns True if its branch is the default one, has the name of one that stays, was the one
+ *   of another topic too, or has commits from after the merge that are on GitHub. With some
+ *   that are not, it is still told, so nobody loses sight of them.
+ */
+function isLasting(
+  worktree: Worktree,
+  listed: Listed,
+  topics: Listed[],
+  checkout: Checkout | undefined,
+): boolean {
+  const { branch, pushedAt } = worktree;
+  if (branch === null) return false;
+  if (branch === checkout?.defaultBranch || LASTING.test(branch)) return true;
+
+  /**
+   * The PRs of a topic on that branch.
+   * @param topic - It.
+   * @returns Them.
+   */
+  const prsOn = (topic: Topic): Topic["prs"] =>
+    topic.prs.filter((pr) => pr.branch === branch);
+
+  const isShared = topics.some(
+    ({ key, repo, topic }) =>
+      key !== listed.key && repo === listed.repo && prsOn(topic).length > 0,
+  );
+
+  const merges = prsOn(listed.topic).map(({ mergedAt }) =>
+    Date.parse(mergedAt ?? ""),
+  );
+
+  return (
+    isShared ||
+    (typeof pushedAt === "number" &&
+      merges.length > 0 &&
+      merges.every((at) => pushedAt > at))
+  );
+}
+
 /**
  * Whether a topic has an open PR on a branch.
  * @param topic - Its PRs are looked at.
@@ -279,7 +329,7 @@ export function findPlaces(input: BoardInput): Map<string, Place> {
   }));
 
   /**
-   * The worktree of a topic, unless it is over and another one works there now.
+   * The worktree of a topic, unless it is over and the worktree is not only of it.
    * @param listed - The topic.
    * @returns It, or null.
    */
@@ -287,6 +337,7 @@ export function findPlaces(input: BoardInput): Map<string, Place> {
     const { key, topic, repo } = listed;
     const worktree = worktreeOf(topic, worktrees[repo]);
     if (worktree === null || !isOver(topic)) return worktree;
+    if (isLasting(worktree, listed, topics, worktrees[repo])) return null;
 
     const isTaken =
       topics.some(

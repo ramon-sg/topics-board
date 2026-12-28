@@ -116,9 +116,9 @@ const checkouts = (worktrees) => ({
 });
 
 /** The only card of a board with one topic. */
-const cardOf = (one, more = {}, repoMore = {}) => {
-  const { cards } = buildBoard(input([repo([one], repoMore)], more));
-  assert.equal(cards.length, 1);
+const cardOf = (one, more = {}, { others = [], ...repoMore } = {}) => {
+  const { cards } = buildBoard(input([repo([one, ...others], repoMore)], more));
+  assert.equal(cards.length, 1 + others.length);
   return cards[0];
 };
 
@@ -359,6 +359,65 @@ test("with data of version 2 it never offers to close", () => {
   assert.deepEqual(place(card), ["done", null]);
   assert.equal(card.ageMs, null);
   assert.equal(card.steps.closed, null);
+});
+
+test("a finished topic does not claim the worktree of a branch that stays", () => {
+  const at = Date.parse(merged().mergedAt);
+  const claims = (branch, { checkout, others = [], state = "MERGED" } = {}) =>
+    cardOf(
+      topic("list", state === "OPEN" ? "in-progress" : "done", {
+        prs: [state === "OPEN" ? pr({ branch }) : merged({ branch })],
+      }),
+      {
+        worktrees: {
+          "acme/widgets": {
+            path: "/r/widgets",
+            defaultBranch: "stable",
+            worktrees: [
+              {
+                path: "/r/wt",
+                branch,
+                lock: null,
+                pushedAt: null,
+                ...checkout,
+              },
+            ],
+          },
+        },
+      },
+      { others },
+    ).hasWorktree;
+
+  assert.equal(claims("feat/list"), true);
+  for (const branch of [
+    "stable",
+    "main",
+    "master",
+    "develop",
+    "Development",
+    "staging",
+    "release/2.1",
+  ]) {
+    assert.equal(claims(branch), false, branch);
+    // NOTE: with its PR open, it is where the work happens.
+    assert.equal(claims(branch, { state: "OPEN" }), true, branch);
+  }
+  for (const branch of ["feat/main", "fix/release", "develop-list"]) {
+    assert.equal(claims(branch), true, branch);
+  }
+
+  // NOTE: with commits after the merge that are on GitHub, someone goes on there.
+  assert.equal(
+    claims("feat/list", { checkout: { pushedAt: at + 1000 } }),
+    false,
+  );
+  assert.equal(
+    claims("feat/list", { checkout: { pushedAt: at - 1000 } }),
+    true,
+  );
+
+  const cart = topic("cart", "done", { prs: [merged({ number: 9 })] });
+  assert.equal(claims("feat/list", { others: [cart] }), false);
 });
 
 test("in progress or with an issue is being worked on", () => {

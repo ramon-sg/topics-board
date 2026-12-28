@@ -58,6 +58,16 @@ const CLAUDE_COMMAND = [
 ];
 
 /**
+ * Whether a command runs Claude Code.
+ * @param command - It, whole.
+ * @returns True if so.
+ * @example isClaudeCommand("claude --continue") // true
+ */
+export function isClaudeCommand(command: string): boolean {
+  return CLAUDE_COMMAND.some((form) => form.test(command));
+}
+
+/**
  * Whether a process is a Claude.
  * @param files - Its program, as it is named and as it really is.
  * @param command - What it was run with.
@@ -65,8 +75,7 @@ const CLAUDE_COMMAND = [
  */
 function isClaude(files: readonly string[], command: string): boolean {
   return (
-    files.some((file) => CLAUDE_FILE.test(file)) ||
-    CLAUDE_COMMAND.some((form) => form.test(command))
+    files.some((file) => CLAUDE_FILE.test(file)) || isClaudeCommand(command)
   );
 }
 
