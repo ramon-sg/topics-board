@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import {
   existsSync,
   lstatSync,
+  lutimesSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -175,6 +176,18 @@ function isSafeCache(cache: string): boolean {
 }
 
 /**
+ * Deletes something of the cache if it can. What stays is not used by anyone.
+ * @param path - Where it is.
+ */
+function discard(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch {
+    // NOTE: a folder in it may not let anything be deleted; it is tried again later.
+  }
+}
+
+/**
  * Deletes what installs that were interrupted left. One going on is never that old.
  * @param cache - The folder with the installs.
  */
@@ -183,7 +196,7 @@ function deleteLeftovers(cache: string): void {
     const path = join(cache, name);
     const stat = lstatSync(path, { throwIfNoEntry: false });
     if (stat !== undefined && Date.now() - stat.mtimeMs > LIMITS.timeoutMs) {
-      rmSync(path, { recursive: true, force: true });
+      discard(path);
     }
   }
 }
@@ -260,6 +273,9 @@ function putInPlace(temporary: string, folder: string, version: string): void {
   if (isInstalled(folder, version)) return;
   const aside = temporaryIn(dirname(folder), version);
   if (lstatSync(folder, { throwIfNoEntry: false }) !== undefined) {
+    // NOTE: as something recent, or another process would delete it as a leftover.
+    const now = new Date();
+    lutimesSync(folder, now, now);
     renameSync(folder, aside);
   }
 
@@ -269,7 +285,7 @@ function putInPlace(temporary: string, folder: string, version: string): void {
   } catch (error) {
     if (!isInstalled(folder, version)) throw error;
   } finally {
-    rmSync(aside, { recursive: true, force: true });
+    discard(aside);
   }
 }
 
@@ -320,7 +336,7 @@ async function install(
   } catch {
     return false;
   } finally {
-    rmSync(temporary, { recursive: true, force: true });
+    discard(temporary);
   }
 }
 

@@ -1,26 +1,19 @@
-/** @file Tells whether a process is still the one a session wrote down. */
+/**
+ * @file Tells whether a process is still the one a session wrote down. In doubt it is: taking
+ * a live session for a dead one could open its topic twice, or close it under someone.
+ */
 import { spawnSync } from "node:child_process";
-import { basename } from "node:path";
 
-/** A process that is there. */
-export interface Process {
-  user: number;
-  /** When it started, in milliseconds. */
-  startedAt: number;
-  /** The program, maybe with its path. */
-  command: string;
-}
+/** When a process started, in milliseconds; null if `ps` could not say. */
+export type Start = number | null;
 
 /** How `ps` writes a date, and Claude Code too: `Tue Jan  5 10:00:00 2027`, in UTC. */
 const DATE = String.raw`[A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4}`;
 
 const START = new RegExp(`^${DATE}$`, "u");
 
-/** A line of `ps`: the pid, the user, the start and the program. */
-const LINE = new RegExp(
-  String.raw`^\s*(\d+)\s+(\d+)\s+(${DATE})\s+(\S.*?)\s*$`,
-  "gmu",
-);
+/** A line of `ps`: the pid and the start. */
+const LINE = new RegExp(String.raw`^\s*(\d+)\s+(${DATE})\s*$`, "gmu");
 
 /** What `ps` runs with, so it always writes dates the same way. */
 const ENV = { PATH: "/usr/bin:/bin", TZ: "UTC", LC_ALL: "C" };
@@ -29,6 +22,12 @@ const TIMEOUT_MS = 5000;
 
 /** How far apart the two readings of the same start may be. */
 const SLACK_MS = 1000;
+
+/** What the time zones differ in: whole quarters of an hour. */
+const QUARTER_MS = 900_000;
+
+/** The time zone farthest from UTC: 14 hours. */
+const FARTHEST_MS = 50_400_000;
 
 /**
  * Whether this user may signal a process. One of another user is not a session of theirs.
@@ -48,43 +47,53 @@ function isReachable(pid: number): boolean {
 /**
  * Looks for some processes, with one `ps` for all.
  * @param pids - Their ids.
- * @returns Those that are there and this user may signal, by id.
- * @example findProcesses([process.pid]).get(process.pid)?.command
+ * @param ps - The program that lists them.
+ * @returns When each one that is there and is the user's started, by id. If `ps` fails, or
+ *   lists none, all of them are given without their start.
+ * @example findProcesses([process.pid]).has(process.pid) // true
  */
-export function findProcesses(pids: readonly number[]): Map<number, Process> {
+export function findProcesses(
+  pids: readonly number[],
+  ps = "ps",
+): Map<number, Start> {
   // NOTE: a pid out of range would make `ps` fail for all of them.
   const there = pids.filter(isReachable);
   if (there.length === 0) return new Map();
-  const { stdout } = spawnSync(
-    "ps",
-    ["-o", "pid=,uid=,lstart=,comm=", "-p", there.join(",")],
+  const { status, stdout } = spawnSync(
+    ps,
+    ["-o", "pid=,lstart=", "-p", there.join(",")],
     { env: ENV, encoding: "utf8", timeout: TIMEOUT_MS },
   );
 
-  return new Map(
-    [...(stdout ?? "").matchAll(LINE)].map(
-      ([, pid, user, start = "", command = ""]) => [
-        Number(pid),
-        { user: Number(user), startedAt: Date.parse(`${start} UTC`), command },
-      ],
-    ),
-  );
+  // NOTE: the status is null if it did not start, or a signal or the time limit ended it.
+  const lines = status === 0 ? [...stdout.matchAll(LINE)] : [];
+
+  return lines.length === 0
+    ? new Map(there.map((pid) => [pid, null]))
+    : new Map(
+        lines.map(([, pid, start = ""]) => [
+          Number(pid),
+          Date.parse(`${start} UTC`),
+        ]),
+      );
 }
 
 /**
  * Whether a process is the one that wrote its start, and not a later one with its pid.
- * Without a start that can be read, it has to be a `claude` of this user.
- * @param found - The process with that pid now.
+ * @param start - When the process with that pid now started.
  * @param written - What was written, of any type.
- * @returns True if so.
- * @example isSameProcess(found, "Tue Jan  5 10:00:00 2027")
+ * @returns False only if both are known and no time zone explains the difference.
+ * @example isSameProcess(start, "Tue Jan  5 10:00:00 2027")
  */
-export function isSameProcess(found: Process, written: unknown): boolean {
-  if (typeof written === "string" && START.test(written)) {
-    return Math.abs(Date.parse(`${written} UTC`) - found.startedAt) <= SLACK_MS;
-  }
+export function isSameProcess(start: Start, written: unknown): boolean {
+  if (start === null) return true;
+  if (typeof written !== "string" || !START.test(written)) return true;
+  const difference = Math.abs(Date.parse(`${written} UTC`) - start);
+  if (Number.isNaN(difference)) return true;
+  const rest = difference % QUARTER_MS;
 
   return (
-    found.user === process.getuid?.() && basename(found.command) === "claude"
+    difference <= FARTHEST_MS + SLACK_MS &&
+    Math.min(rest, QUARTER_MS - rest) <= SLACK_MS
   );
 }

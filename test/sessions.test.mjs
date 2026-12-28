@@ -1,9 +1,8 @@
 // Tests of `readSessions`, in a temporary folder.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
-  existsSync,
   mkdtempSync,
   realpathSync,
   rmSync,
@@ -87,24 +86,74 @@ test("a pid that now is of another process does not count", (context) => {
   assert.deepEqual(readSessions(s.folder), []);
 });
 
-test("without a start it knows, only a process of claude counts", (context) => {
+test("without a start it can read, a process of the user counts", (context) => {
   const s = sandbox(context);
-  const sleep = ["/bin/sleep", "/usr/bin/sleep"].find((file) =>
-    existsSync(file),
+  s.write("1.json", live({ procStart: undefined, startedAt: 1 }));
+  s.write("2.json", live({ procStart: "12345", startedAt: 2 }));
+  s.write(
+    "3.json",
+    live({ procStart: "Foo Bar 99 99:99:99 2026", startedAt: 3 }),
   );
-  symlinkSync(sleep, join(s.tmp, "claude"));
-  const claude = spawn(join(s.tmp, "claude"), ["30"], { stdio: "ignore" });
-  context.after(() => claude.kill());
-  const { pid } = claude;
-  s.write("1.json", live({ pid, procStart: undefined, startedAt: 1 }));
-  s.write("2.json", live({ pid, procStart: "12345", startedAt: 2 }));
-  s.write("3.json", live({ procStart: undefined, startedAt: 3 }));
   s.write("4.json", live({ pid: 1, procStart: undefined, startedAt: 4 }));
 
   assert.deepEqual(
     readSessions(s.folder).map(({ startedAt }) => startedAt),
-    [1, 2],
+    [1, 2, 3],
   );
+});
+
+test("a start written in another time zone is the same one", (context) => {
+  const s = sandbox(context);
+  const minute = 60_000;
+  const start = Date.parse(`${startOf(process.pid)} UTC`);
+  const shifted = (minutes) => {
+    const [, day, month, year, time] = /^\w+, (\d+) (\w+) (\d+) (\S+)/.exec(
+      new Date(start + minutes * minute).toUTCString(),
+    );
+    return `Mon ${month} ${Number(day)} ${time} ${year}`;
+  };
+  const same = [0, 60, -300, 345, 840, -840];
+  const other = [7, 855, -855, 24 * 60];
+  for (const [index, minutes] of [...same, ...other].entries()) {
+    s.write(
+      `${index}.json`,
+      live({ procStart: shifted(minutes), startedAt: minutes }),
+    );
+  }
+
+  assert.deepEqual(
+    readSessions(s.folder)
+      .map(({ startedAt }) => startedAt)
+      .sort(),
+    [...same].sort(),
+  );
+});
+
+test("when ps fails, a process of the user counts and no other", (context) => {
+  const s = sandbox(context);
+  const { pid } = spawnSync(process.execPath, ["--version"]);
+  const start = "Tue Jan  5 10:00:00 2021";
+  s.write("mine.json", live({ procStart: start }));
+  s.write("system.json", live({ pid: 1 }));
+  s.write("dead.json", live({ pid }));
+  const line = `${process.pid} ${start}`;
+  const ps = join(s.tmp, "ps");
+
+  for (const script of [
+    "exit 0",
+    "exit 1",
+    "echo nonsense",
+    `echo "${line}"; exit 1`,
+    `echo "${line}"; kill -9 $$`,
+  ]) {
+    writeFileSync(ps, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    assert.equal(readSessions(s.folder, ps).length, 1, script);
+  }
+  assert.equal(readSessions(s.folder, join(s.tmp, "none")).length, 1);
+
+  // NOTE: one that works and does not list it says it is gone.
+  writeFileSync(ps, `#!/bin/sh\necho "1 ${start}"\n`);
+  assert.equal(readSessions(s.folder, ps).length, 0);
 });
 
 test("skips a half written file and whatever it does not expect", (context) => {

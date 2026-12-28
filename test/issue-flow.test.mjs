@@ -154,6 +154,36 @@ test("an install that is not only the user's is never run", async (context) => {
   assert.equal(s.installs().length, 3);
 });
 
+test("a broken install that cannot be deleted stays aside as something recent", async (context) => {
+  const s = sandbox(context);
+  const path = s.repo("widgets", "");
+  const folder = join(s.cache, "0.10.0");
+  const stuck = join(folder, "node_modules");
+  mkdirSync(stuck, { recursive: true });
+  writeFileSync(join(stuck, "file"), "");
+  chmodSync(stuck, 0o500);
+  const hourAgo = new Date(Date.now() - 3_600_000);
+  utimesSync(folder, hourAgo, hourAgo);
+
+  const flow = await issueFlow("acme/widgets", path, s.programs);
+
+  const aside = join(
+    s.cache,
+    readdirSync(s.cache).find((name) => name.startsWith(".")),
+  );
+  try {
+    assert.ok(Date.now() - statSync(aside).mtimeMs < 60_000);
+    assert.equal(flow.problem, undefined);
+
+    // NOTE: once it is old, not being able to delete it does not stop anything.
+    utimesSync(aside, hourAgo, hourAgo);
+    const again = await issueFlow("acme/widgets", path, s.programs);
+    assert.deepEqual(again, flow);
+  } finally {
+    chmodSync(join(aside, "node_modules"), 0o700);
+  }
+});
+
 test("what an interrupted install left is deleted once it is old", async (context) => {
   const s = sandbox(context);
   const path = s.repo("widgets", "");

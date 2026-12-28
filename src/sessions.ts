@@ -6,7 +6,7 @@ import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { isObject } from "./json.js";
-import { findProcesses, isSameProcess, type Process } from "./processes.js";
+import { findProcesses, isSameProcess, type Start } from "./processes.js";
 
 /** A session whose process is there. */
 export interface Session {
@@ -97,25 +97,26 @@ function writtenIn(file: string): Written | null {
 /**
  * Whether the process of a session is still there.
  * @param written - What its file says.
- * @param processes - Those there are, by id.
+ * @param processes - When those there are started, by id.
  * @returns False if another process has its pid now.
  */
 function isAlive(
   written: Written,
-  processes: ReadonlyMap<number, Process>,
+  processes: ReadonlyMap<number, Start>,
 ): boolean {
-  const found = processes.get(written.pid);
+  const start = processes.get(written.pid);
 
-  return found !== undefined && isSameProcess(found, written.procStart);
+  return start !== undefined && isSameProcess(start, written.procStart);
 }
 
 /**
  * Reads the sessions of this computer.
  * @param folder - Where their files are, as `sessionsFolder` gives it.
- * @returns Those whose process is there.
+ * @param ps - The program that lists the processes.
+ * @returns Those whose process is there or, in doubt, may be.
  * @example readSessions(sessionsFolder(process.env))
  */
-export function readSessions(folder: string): Session[] {
+export function readSessions(folder: string, ps?: string): Session[] {
   let files: string[];
   try {
     files = readdirSync(folder);
@@ -127,7 +128,10 @@ export function readSessions(folder: string): Session[] {
     .filter((file) => file.endsWith(".json"))
     .flatMap((file) => writtenIn(join(folder, file)) ?? []);
 
-  const processes = findProcesses(written.map(({ pid }) => pid));
+  const processes = findProcesses(
+    written.map(({ pid }) => pid),
+    ps,
+  );
 
   return written
     .filter((one) => isAlive(one, processes))
