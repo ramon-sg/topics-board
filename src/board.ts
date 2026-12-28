@@ -207,17 +207,22 @@ function isToClose(listed: Listed, place: Place | undefined): boolean {
 /**
  * Whether nobody works on a topic: it is free, or it has its issue but no open PR and no
  * session, as when the one that began it ended early.
- * @param topic - It.
- * @param place - What this computer has of it.
+ * @param topic - It, or its card.
+ * @param topic.state - Where it stands.
+ * @param topic.prs - All of them.
+ * @param session - Its session on this computer; null without one.
  * @returns True if so, whoever may take it.
+ * @example isUntaken(card, card.session)
  */
-function isUntaken(topic: Listed["topic"], place: Place | undefined): boolean {
-  if (place?.session) return false;
+export function isUntaken(
+  { state, prs }: { state: TopicState; prs: ReadonlyArray<{ state: string }> },
+  session: object | null,
+): boolean {
+  if (session !== null) return false;
 
   return (
-    topic.state === "free" ||
-    (topic.state === WITH_ISSUE &&
-      !topic.prs.some(({ state }) => state === "OPEN"))
+    state === "free" ||
+    (state === WITH_ISSUE && !prs.some((pr) => pr.state === "OPEN"))
   );
 }
 
@@ -242,7 +247,9 @@ function sectionOf(situation: Situation): { section: Section; reason: Reason } {
     return { section: "yours", reason: null };
   }
 
-  const section = isUntaken(listed.topic, place) ? "next" : SECTIONS[state];
+  const section = isUntaken(listed.topic, place?.session ?? null)
+    ? "next"
+    : SECTIONS[state];
 
   return {
     section: starting ? "working" : section,
@@ -385,7 +392,8 @@ function cardOf(
     state,
     needsHuman,
     starting,
-    canStart: isUntaken(topic, place) && !needsHuman && !starting,
+    canStart:
+      isUntaken(topic, place?.session ?? null) && !needsHuman && !starting,
     issue,
     prs: prs.map(({ number, url, state: stage, draft, attention }) => ({
       number,
