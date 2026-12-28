@@ -10,7 +10,14 @@ const FOLDER = new URL("../bundle/web/", import.meta.url);
 /** Which file each address gives. To add one, add its line here. */
 const FILES: Record<string, string> = {
   "/": "index.html",
-  "/app.css": "app.css",
+  "/app.js": "app.js",
+  "/style.css": "style.css",
+  "/gabarito.woff2": "gabarito.woff2",
+  "/manifest.webmanifest": "manifest.webmanifest",
+  "/icon.svg": "icon.svg",
+  "/icon-180.png": "icon-180.png",
+  "/icon-192.png": "icon-192.png",
+  "/icon-512.png": "icon-512.png",
 };
 
 /** What each kind of file is served as. */

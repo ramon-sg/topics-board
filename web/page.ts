@@ -1,0 +1,347 @@
+/** @file What is on the page and how it is drawn: one state, and one way to show it. */
+import { controlOf, focusHeading, nameOf, patch, patchList } from "./dom.js";
+import {
+  renderCloseMany,
+  renderColumn,
+  renderGroups,
+  renderHalves,
+  renderList,
+  renderNav,
+  renderNotices,
+  renderOffline,
+  renderPlans,
+  renderTop,
+  renderWarnings,
+  type Trouble,
+} from "./render.js";
+import { html } from "./html.js";
+import { renderSheet } from "./sheets.js";
+import {
+  chosenGroup,
+  COLUMNS,
+  isNewer,
+  sectionCards,
+  TABS,
+  withSettled,
+  type Action,
+  type Filter,
+  type PageState,
+  type Settled,
+  type Sheet,
+  type Tab,
+  type View,
+} from "./state.js";
+import { texts } from "./texts.js";
+import { placeToast, say } from "./toast.js";
+
+/** Where the chosen group is kept. */
+const GROUP_KEY = "topics-board.group";
+
+/** The section seen first. */
+const FIRST_TAB = "yours";
+
+/** How long a ticket takes to tear off; the styles have the same time. */
+const TEAR_MS = 700;
+
+/** How often the page is looked at again: what it says of the time changes. */
+const TICK_MS = 20_000;
+
+/**
+ * An element of the page.
+ * @param id - Its id.
+ * @returns It.
+ * @throws Error if it is not there: the page is broken.
+ */
+function part(id: string): HTMLElement {
+  const element = document.querySelector<HTMLElement>(`#${id}`);
+  if (element === null) throw new Error(id);
+
+  return element;
+}
+
+/**
+ * Names an element for who does not see it.
+ * @param id - Its id.
+ * @param text - What it is.
+ */
+function name(id: string, text: string): void {
+  part(id).setAttribute("aria-label", text);
+}
+
+/**
+ * The group chosen the last time.
+ * @returns Its key; null without one or if the browser keeps nothing.
+ */
+function savedGroup(): string | null {
+  try {
+    return localStorage.getItem(GROUP_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** The page. What changes its state calls `draw` after. */
+export class Page {
+  board: PageState | null = null;
+
+  group = savedGroup();
+
+  tab: Tab = FIRST_TAB;
+
+  filter: Filter = "all";
+
+  allHalves = false;
+
+  /** Why the panel does not answer; null while it does. */
+  trouble: Trouble | null = null;
+
+  sheet: Sheet | null = null;
+
+  isRefreshing = false;
+
+  readonly busy = new Map<string, Action>();
+
+  readonly failures = new Map<string, string>();
+
+  readonly settled = new Map<string, Settled>();
+
+  readonly dialog = part("sheet") as HTMLDialogElement;
+
+  readonly #toast = part("toast");
+
+  /** The tickets that are tearing off. */
+  readonly #torn = new Set<string>();
+
+  #seenAt: number | null = null;
+
+  /** What opened the sheet: the focus goes back there. */
+  #opener: string | null = null;
+
+  constructor() {
+    const { sections, groups, refresh, settings } = texts;
+    for (const tab of TABS) {
+      part(`title-${tab}`).textContent = sections[tab].title;
+    }
+
+    name("groups", groups.label);
+    name("nav", sections.label);
+    name("refresh", refresh.label);
+    name("settings", settings.title);
+    this.dialog.addEventListener("close", () => this.#closed());
+    setInterval(() => this.draw(), TICK_MS);
+  }
+
+  /**
+   * What the page shows now.
+   * @returns It; null while nothing was read.
+   */
+  view(): View | null {
+    if (this.board === null) return null;
+    const now = Date.now();
+
+    return {
+      board: withSettled(this.board, this.settled, now),
+      now,
+      group: chosenGroup(this.board, this.group),
+      filter: this.filter,
+      offline: this.trouble !== null,
+      busy: this.busy,
+      failures: this.failures,
+      allHalves: this.allHalves,
+    };
+  }
+
+  /**
+   * Takes what was read.
+   * @param board - It.
+   */
+  show(board: PageState): void {
+    if (!isNewer(board, this.board)) return;
+    const before = new Map(
+      this.board?.cards.map((card) => [card.key, card.reason ?? card.section]),
+    );
+
+    for (const { key, reason, section } of board.cards) {
+      if (before.get(key) !== (reason ?? section)) this.failures.delete(key);
+    }
+
+    this.board = board;
+    this.draw();
+  }
+
+  /** The panel answered. */
+  found(): void {
+    this.#seenAt = Date.now();
+    if (this.trouble === null) return;
+    this.trouble = null;
+    this.draw();
+  }
+
+  /**
+   * The panel does not answer.
+   * @param reason - Why, if it said it.
+   */
+  lost(reason: string | null): void {
+    this.trouble = { reason };
+    this.draw();
+  }
+
+  /** Shows the state. Only what is different changes. */
+  draw(): void {
+    const view = this.view();
+    patch(part("offline"), renderOffline(this.trouble, this.#seenAt));
+    this.#drawTools(view);
+    part("main").hidden = view === null;
+    part("nav").hidden = view === null;
+    if (view === null) {
+      const { loading, noBoard, firstRead } = texts.top;
+      const isLost = this.trouble !== null;
+      patch(
+        part("top"),
+        html`<h1>${isLost ? noBoard : loading}</h1>
+          <p>${!isLost && firstRead}</p>`,
+      );
+
+      return;
+    }
+
+    document.body.dataset.tab = this.tab;
+    document.body.toggleAttribute("data-empty", view.board.cards.length === 0);
+    const { length } = sectionCards(view, FIRST_TAB);
+    document.title = length === 0 ? texts.title : `(${length}) ${texts.title}`;
+    patch(part("top"), renderTop(view));
+    patch(part("notices"), renderNotices(view));
+    patch(part("groups"), renderGroups(view));
+    patch(part("close-many"), renderCloseMany(view));
+    for (const section of COLUMNS) {
+      const list = part(`list-${section}`);
+      patchList(list, renderColumn(view, section), this.#held());
+    }
+
+    patch(part("plans"), renderPlans(view));
+    patch(part("halves"), renderHalves(view));
+    patch(part("list-topics"), renderList(view));
+    patch(part("warnings"), renderWarnings(view));
+    patch(part("nav"), renderNav(view, this.tab));
+    if (this.sheet !== null) {
+      patch(part("sheet-body"), renderSheet(this.sheet, view));
+    }
+  }
+
+  /**
+   * Opens a sheet, or changes the one that is open.
+   * @param sheet - What it has.
+   */
+  open(sheet: Sheet): void {
+    if (!this.dialog.open) this.#opener = nameOf(document.activeElement);
+    this.sheet = sheet;
+    this.draw();
+    if (!this.dialog.open) this.dialog.showModal();
+    this.dialog.scrollTop = 0;
+    placeToast(this.dialog, this.#toast);
+  }
+
+  /** Closes the sheet. */
+  close(): void {
+    this.dialog.close();
+  }
+
+  /**
+   * Goes to a section.
+   * @param tab - Which one.
+   */
+  go(tab: Tab): void {
+    if (this.tab === tab) return;
+    this.tab = tab;
+    this.draw();
+    if (part("nav").getClientRects().length > 0) scrollTo(0, 0);
+  }
+
+  /**
+   * Chooses a group and remembers it.
+   * @param key - Its key; null for all.
+   */
+  choose(key: string | null): void {
+    this.group = key;
+    this.allHalves = false;
+    try {
+      if (key === null) localStorage.removeItem(GROUP_KEY);
+      else localStorage.setItem(GROUP_KEY, key);
+    } catch {
+      // NOTE: a browser that keeps nothing still chooses it for now.
+    }
+  }
+
+  /**
+   * Says something for a moment.
+   * @param text - What.
+   */
+  say(text: string): void {
+    placeToast(this.dialog, this.#toast);
+    say(this.#toast, text);
+  }
+
+  /**
+   * Tears off the ticket of a topic that was closed.
+   * @param key - The key of the topic.
+   */
+  tear(key: string): void {
+    const ticket = [...part(`list-${FIRST_TAB}`).children].find(
+      (one) => (one as HTMLElement).dataset.key === key,
+    );
+
+    const isStill = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (ticket === undefined || isStill) return;
+    if (ticket.getClientRects().length === 0) return;
+    this.#torn.add(key);
+    ticket.classList.add("tear");
+    setTimeout(() => {
+      this.#torn.delete(key);
+      this.draw();
+    }, TEAR_MS);
+  }
+
+  /**
+   * The tickets that stay for now: those tearing off, and those being closed that already
+   * left the board.
+   * @returns Their keys.
+   */
+  #held(): Set<string> {
+    const closing = [...this.busy]
+      .filter(([, action]) => action === "close")
+      .map(([key]) => key);
+
+    return new Set([...this.#torn, ...closing]);
+  }
+
+  /**
+   * Shows how the two buttons of the top are.
+   * @param view - What the page shows.
+   */
+  #drawTools(view: View | null): void {
+    const { label, going } = texts.refresh;
+    const isGoing = this.isRefreshing || view?.board.refreshing !== false;
+    const refresh = part("refresh");
+    const isOff = this.trouble !== null || view === null;
+    refresh.classList.toggle("going", isGoing && this.trouble === null);
+    name("refresh", isGoing ? going : label);
+    refresh.setAttribute("aria-disabled", String(isOff || this.isRefreshing));
+    part("settings").setAttribute("aria-disabled", String(view === null));
+  }
+
+  /** Forgets the sheet and puts the focus where it was, or near. */
+  #closed(): void {
+    // NOTE: the notice of a sheet that closed may come after another one opened.
+    if (this.dialog.open) return;
+    this.sheet = null;
+    placeToast(this.dialog, this.#toast);
+    patch(part("sheet-body"), html``);
+    const { activeElement } = document;
+    if (activeElement !== null && activeElement !== document.body) return;
+    const again =
+      this.#opener === null ? undefined : controlOf(document, this.#opener);
+
+    if (again === undefined) focusHeading(part(`title-${this.tab}`));
+    else again.focus({ preventScroll: true });
+  }
+}

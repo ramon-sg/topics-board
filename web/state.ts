@@ -1,0 +1,384 @@
+/**
+ * @file What the page shows and what it works out from the data, without touching the page:
+ * everything here is pure.
+ */
+import type { BoardGroup, Card } from "../src/board.js";
+import type { Decision, Decisions } from "../src/decisions.js";
+import type { State } from "../src/reader.js";
+import { texts } from "./texts.js";
+
+/** What the server gives. */
+export interface PageState extends State {
+  /** The address for the phone; missing while the server does not give it. */
+  link?: string | null;
+}
+
+/** The sections with tickets. */
+export const COLUMNS = ["yours", "working", "next"] as const;
+
+/** The four sections of the page. */
+export const TABS = [...COLUMNS, "topics"] as const;
+
+/** A section of the page. */
+export type Tab = (typeof TABS)[number];
+
+/** Which topics the list may show. */
+export const FILTERS = ["all", "going", "free", "blocked", "done"] as const;
+
+/** Which topics the list shows. */
+export type Filter = (typeof FILTERS)[number];
+
+/** What may be done with a topic. */
+export type Action = "start" | "resume" | "close";
+
+/** Something that is asked for when a sheet opens. */
+export type Load<T> =
+  | { state: "loading" }
+  | { state: "ready"; value: T }
+  | { state: "failed"; text: string };
+
+/** What closing a topic would delete. */
+export interface Preview {
+  ignored: string[];
+  more: number;
+}
+
+/** How the closing of one topic goes. */
+export type Closing =
+  { state: "waiting" | "closing" } | { state: "closed" | "kept"; text: string };
+
+/** Several topics being closed, or one that is asked about. */
+export interface Closings {
+  keys: string[];
+  /** Kept from the start: a closed topic may leave the board. */
+  titles: ReadonlyMap<string, string>;
+  previews: ReadonlyMap<string, Load<Preview>>;
+  /** Null until the person says yes. */
+  results: ReadonlyMap<string, Closing> | null;
+}
+
+/** What is open over the page. */
+export type Sheet =
+  | { kind: "topic"; key: string; decisions: Load<Decisions> | null }
+  | { kind: "close"; closings: Closings }
+  | { kind: "half"; key: string }
+  | { kind: "groups" }
+  | { kind: "settings"; slots: number };
+
+/** Something done here that the board does not tell yet. */
+export interface Settled {
+  action: Action;
+  at: number;
+}
+
+/** Everything the page is made of. */
+export interface View {
+  board: PageState;
+  /** The time, in milliseconds. */
+  now: number;
+  /** The key of the chosen group; null for all. */
+  group: string | null;
+  filter: Filter;
+  /** Whether the panel does not answer. */
+  offline: boolean;
+  /** What is being done with each topic. */
+  busy: ReadonlyMap<string, Action>;
+  /** Why the last thing asked of each topic was not done. */
+  failures: ReadonlyMap<string, string>;
+  /** Whether everything half done is shown, or only the first ones. */
+  allHalves: boolean;
+}
+
+const MINUTE = 60_000;
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+
+/** How long what was done here is trusted over the board. */
+const SETTLED_MS = 20_000;
+
+/** In which order what waits for the person goes. */
+const URGENCY: ReadonlyArray<Card["reason"]> = [
+  "blocked",
+  "session-waiting",
+  "ready",
+  "unread",
+  null,
+  "to-close",
+];
+
+/** In which order the list goes. */
+const PLACES: ReadonlyArray<Card["section"]> = [
+  "yours",
+  "working",
+  "next",
+  "blocked",
+  "done",
+];
+
+/**
+ * Says how long ago something was.
+ * @param ms - The time since then.
+ * @returns It, in words.
+ * @example timeAgo(360_000) // "hace 6 min"
+ */
+export function timeAgo(ms: number): string {
+  const { ago } = texts;
+  if (ms < MINUTE) return ago.now;
+  if (ms < HOUR) return ago.minutes(Math.floor(ms / MINUTE));
+  if (ms < DAY) return ago.hours(Math.floor(ms / HOUR));
+
+  return ago.days(Math.floor(ms / DAY));
+}
+
+/**
+ * How long ago a topic changed: the board says it for when it was made.
+ * @param card - The topic.
+ * @param view - What the page shows.
+ * @returns It in words, with a comma before; empty if it is not known.
+ */
+export function agoOf(card: Card, view: Pick<View, "board" | "now">): string {
+  if (card.ageMs === null) return "";
+  const since = Math.max(0, view.now - Date.parse(view.board.readAt));
+
+  return `, ${timeAgo(card.ageMs + since)}`;
+}
+
+/**
+ * The group to show.
+ * @param board - What was read.
+ * @param saved - The key of the one chosen before.
+ * @returns It, or null for all if it no longer exists.
+ */
+export function chosenGroup(
+  board: Pick<PageState, "groups">,
+  saved: string | null,
+): string | null {
+  return board.groups.some(({ key }) => key === saved) ? saved : null;
+}
+
+/**
+ * The topics of the chosen group.
+ * @param view - What the page shows.
+ * @returns Them; all without one.
+ */
+export function cardsOf(view: Pick<View, "board" | "group">): Card[] {
+  const { board, group } = view;
+
+  return group === null
+    ? board.cards
+    : board.cards.filter((card) => card.group === group);
+}
+
+/**
+ * The topics of a section.
+ * @param view - What the page shows.
+ * @param section - Which one.
+ * @returns Them. Those that wait for the person go from the most urgent to the least.
+ */
+export function sectionCards(
+  view: Pick<View, "board" | "group">,
+  section: Card["section"],
+): Card[] {
+  const cards = cardsOf(view).filter((card) => card.section === section);
+  if (section !== "yours") return cards;
+
+  return URGENCY.flatMap((reason) =>
+    cards.filter((card) => card.reason === reason),
+  );
+}
+
+/**
+ * The topics that are only left to close.
+ * @param view - What the page shows.
+ * @returns Their keys, without those being closed.
+ */
+export function closableKeys(
+  view: Pick<View, "board" | "group" | "busy">,
+): string[] {
+  return cardsOf(view)
+    .filter(({ key, reason }) => reason === "to-close" && !view.busy.has(key))
+    .map(({ key }) => key);
+}
+
+/**
+ * In which filter of the list a topic is.
+ * @param card - The topic.
+ * @returns It: each topic is in one.
+ */
+export function filterOf(card: Card): Exclude<Filter, "all"> {
+  const { section, reason, state } = card;
+  if (section === "done" || reason === "to-close") return "done";
+  if (section === "blocked") return "blocked";
+  if (section === "next") return "free";
+  const isUntaken = section === "yours" && reason === null && state === "free";
+
+  return isUntaken ? "free" : "going";
+}
+
+/**
+ * The topics of the list.
+ * @param view - What the page shows.
+ * @returns Those of the filter, first what waits for the person.
+ */
+export function listedCards(
+  view: Pick<View, "board" | "group" | "filter">,
+): Card[] {
+  return PLACES.flatMap((place) => sectionCards(view, place)).filter(
+    (card) => view.filter === "all" || filterOf(card) === view.filter,
+  );
+}
+
+/** How far some topics are. */
+export interface Tally {
+  total: number;
+  /** Also those only left to close. */
+  done: number;
+  going: number;
+  yours: number;
+}
+
+/**
+ * Counts how far some topics are. The discarded ones do not count.
+ * @param cards - The topics.
+ * @returns The counts.
+ */
+export function tallyOf(cards: readonly Card[]): Tally {
+  const counted = cards.filter(
+    ({ section, state }) => section !== "done" || state !== "discarded",
+  );
+
+  return {
+    total: counted.length,
+    done: counted.filter((card) => filterOf(card) === "done").length,
+    going: counted.filter((card) => filterOf(card) === "going").length,
+    yours: counted.filter(({ section }) => section === "yours").length,
+  };
+}
+
+/** The groups, those with something left apart from the rest. */
+export interface GroupLists {
+  active: BoardGroup[];
+  finished: BoardGroup[];
+}
+
+/**
+ * Splits the groups.
+ * @param board - What was read.
+ * @returns Those with something left, and the finished ones.
+ */
+export function splitGroups(board: Pick<PageState, "groups">): GroupLists {
+  return {
+    active: board.groups.filter(({ finished }) => !finished),
+    finished: board.groups.filter(({ finished }) => finished),
+  };
+}
+
+/**
+ * Whether the panel can open the session of a topic again.
+ * @param card - The topic.
+ * @returns False if it is alive or there is no open PR to go on with.
+ */
+export function canResume(card: Card): boolean {
+  return (
+    card.session === null &&
+    card.issue !== null &&
+    card.prs.some(({ state }) => state === "OPEN")
+  );
+}
+
+/**
+ * Splits the decisions of a topic.
+ * @param decisions - Them, in the order they were written.
+ * @returns Those that put something at risk, and the rest.
+ */
+export function splitDecisions(decisions: readonly Decision[]): {
+  risky: Decision[];
+  others: Decision[];
+} {
+  return {
+    risky: decisions.filter(({ risk }) => !!risk),
+    others: decisions.filter(({ risk }) => !risk),
+  };
+}
+
+/**
+ * A topic as it is after what was just done with it.
+ * @param card - What the board says.
+ * @param action - What was done.
+ * @returns It; the same one if the board already tells it.
+ */
+function after(card: Card, action: Action): Card {
+  if (action === "close") {
+    if (card.reason !== "to-close") return card;
+    const steps = { ...card.steps, closed: true };
+
+    return { ...card, section: "done", reason: null, steps };
+  }
+
+  if (card.starting || card.session !== null) return card;
+  const section = card.section === "next" ? "working" : card.section;
+
+  return { ...card, section, starting: true, canStart: false };
+}
+
+/**
+ * Puts over the board what was just done here, until the board tells it.
+ * @param board - What was read.
+ * @param settled - What was done, by the key of each topic.
+ * @param now - The time.
+ * @returns The board with it. What is old is not trusted.
+ */
+export function withSettled(
+  board: PageState,
+  settled: ReadonlyMap<string, Settled>,
+  now: number,
+): PageState {
+  if (settled.size === 0) return board;
+
+  return {
+    ...board,
+    cards: board.cards.map((card) => {
+      const one = settled.get(card.key);
+
+      return one === undefined || now - one.at > SETTLED_MS
+        ? card
+        : after(card, one.action);
+    }),
+  };
+}
+
+/**
+ * Whether a board may replace another.
+ * @param next - The one that came.
+ * @param current - The one that is shown.
+ * @returns False if it was read before: two answers may cross.
+ */
+export function isNewer(
+  next: Pick<PageState, "readAt">,
+  current: Pick<PageState, "readAt"> | null,
+): boolean {
+  return (
+    current === null || Date.parse(next.readAt) >= Date.parse(current.readAt)
+  );
+}
+
+/** What the summary of closing several topics needs. */
+export interface ClosingCount {
+  closed: number;
+  kept: number;
+  /** How many are left to try. */
+  left: number;
+}
+
+/**
+ * Counts how the closing of several topics goes.
+ * @param closings - Them.
+ * @returns The counts.
+ */
+export function countClosings(closings: Closings): ClosingCount {
+  const all = [...(closings.results?.values() ?? [])];
+  const closed = all.filter(({ state }) => state === "closed").length;
+  const kept = all.filter(({ state }) => state === "kept").length;
+
+  return { closed, kept, left: closings.keys.length - closed - kept };
+}

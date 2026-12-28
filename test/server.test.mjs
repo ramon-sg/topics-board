@@ -165,7 +165,7 @@ test("serves the page and its files, and HEAD without a body", async (context) =
   assert.match(page.body, /^<!doctype html>/);
   assert.doesNotMatch(page.body, /<style|<script>| style=| on\w+=/);
   assertSafe(page);
-  const styles = await p.raw("GET /app.css", [p.local]);
+  const styles = await p.raw("GET /style.css", [p.local]);
   assert.equal(styles.headers["content-type"], "text/css; charset=utf-8");
 
   const head = await p.raw("HEAD /", [p.local]);
