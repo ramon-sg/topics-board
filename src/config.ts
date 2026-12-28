@@ -20,6 +20,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { tryLock } from "./lock.js";
 import { messages } from "./messages.js";
 
@@ -45,10 +46,12 @@ export interface Config {
   startAtLogin: boolean;
   /** By `owner/name`, as written. */
   repos: Record<string, RepoConfig>;
+  /** Why each repo that cannot be used is not in `repos`, by `owner/name`, for the user. */
+  repoProblems: Record<string, string>;
 }
 
 /** The settings that are changed from here: all but the repos. */
-export type Settings = Omit<Config, "repos">;
+export type Settings = Omit<Config, "repos" | "repoProblems">;
 
 /** The file cannot be used as it is; the message says why. */
 export class ConfigError extends Error {}
@@ -262,26 +265,36 @@ function repoOf(
 }
 
 /**
- * The repos of the file. Of two keys that differ only in case, the first one counts, as in
- * `issue-flow`.
+ * The repos of the file, apart those that cannot be used, so one does not stop the others.
+ * Of two keys that differ only in case, the first one counts, as in `issue-flow`.
  * @param value - What is written.
  * @param env - The environment.
  * @param refuse - Says a field is wrong.
- * @returns Them.
+ * @returns The good ones, and what is wrong with the rest.
+ * @throws ConfigError if it is not an object.
  */
 function reposOf(
   value: unknown,
   env: NodeJS.ProcessEnv,
   refuse: Refuse,
-): Config["repos"] {
+): Pick<Config, "repos" | "repoProblems"> {
   if (!isObject(value)) return refuse("repos", messages.expected.object);
-  const entries = Object.entries(value).filter(
-    ([key]) => repoKey(value, key) === key,
-  );
+  const repos: Array<[string, RepoConfig]> = [];
+  const problems: Array<[string, string]> = [];
+  for (const [key, entry] of Object.entries(value)) {
+    if (repoKey(value, key) !== key) continue;
+    try {
+      repos.push([key, repoOf(key, entry, env, refuse)]);
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error;
+      problems.push([key, error.message]);
+    }
+  }
 
-  return Object.fromEntries(
-    entries.map(([key, entry]) => [key, repoOf(key, entry, env, refuse)]),
-  );
+  return {
+    repos: Object.fromEntries(repos),
+    repoProblems: Object.fromEntries(problems),
+  };
 }
 
 /**
@@ -290,7 +303,7 @@ function reposOf(
  * @param file - Its path, for the errors.
  * @param env - The environment.
  * @returns It.
- * @throws ConfigError naming the first field that is wrong.
+ * @throws ConfigError naming the first setting that is wrong.
  */
 function configOf(
   data: Record<string, unknown>,
@@ -322,7 +335,7 @@ function configOf(
     terminal: oneOf(terminal, "terminal", TERMINALS, refuse),
     tailscale: flag(tailscale, "tailscale", refuse),
     startAtLogin: flag(startAtLogin, "startAtLogin", refuse),
-    repos: reposOf(repos, env, refuse),
+    ...reposOf(repos, env, refuse),
   };
 }
 
@@ -330,7 +343,8 @@ function configOf(
  * Reads the file. A missing one gives the defaults.
  * @param env - The environment, which says where the file and the home are.
  * @returns It.
- * @throws ConfigError if it cannot be used, naming the field that is wrong.
+ * @throws ConfigError if it cannot be used, naming the field that is wrong. A repo that
+ *   is wrong is told in `repoProblems` instead.
  * @example readConfig(process.env).port // 4780
  */
 export function readConfig(env: NodeJS.ProcessEnv): Config {
@@ -393,26 +407,24 @@ function writeData(file: string, data: Record<string, unknown>): void {
 }
 
 /**
- * Runs something while no other process writes the file. It blocks while it waits.
+ * Runs something while no other process writes the file.
  * @param file - The path of the file.
  * @param body - What to run.
  * @returns What it gives.
  * @throws ConfigError if the lock stays; Error if the folder cannot be written.
  */
-function locked<T>(file: string, body: () => T): T {
+async function locked<T>(file: string, body: () => T): Promise<T> {
   const folder = dirname(file);
   mkdirSync(folder, { recursive: true, mode: OWN_FOLDER });
   // NOTE: tryLock would take a folder that cannot be written for a lock that is held.
   accessSync(folder, constants.W_OK);
   const lock = `${file}.lock`;
   const until = Date.now() + WAIT_MS;
-  const pause = new Int32Array(
-    new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT),
-  );
 
   while (!tryLock(lock)) {
     if (Date.now() > until) throw new ConfigError(messages.config.busy(lock));
-    Atomics.wait(pause, 0, 0, PAUSE_MS * (1 + 2 * Math.random()));
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each try waits for the one before
+    await sleep(PAUSE_MS * (1 + 2 * Math.random()));
   }
 
   try {
@@ -432,10 +444,10 @@ function locked<T>(file: string, body: () => T): T {
  *   is written then.
  * @example updateConfig(process.env, { slots: 4 })
  */
-export function updateConfig(
+export async function updateConfig(
   env: NodeJS.ProcessEnv,
   change: Partial<Settings>,
-): Config {
+): Promise<Config> {
   const file = boardFile(env);
   const settings = Object.fromEntries(
     Object.entries(change).filter(
@@ -444,7 +456,7 @@ export function updateConfig(
   );
 
   try {
-    return locked(file, () => {
+    return await locked(file, () => {
       const data = { ...readData(file), ...settings };
       const config = configOf(data, file, env);
       writeData(file, data);

@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, relative } from "node:path";
+import { delimiter, dirname, join, relative } from "node:path";
 import { findProgram, knownFolders } from "../dist/programs.js";
 
 function sandbox(context) {
@@ -87,6 +87,74 @@ for (const folder of [".local/bin", ".bun/bin"]) {
     assert.equal(findProgram("tb-tool", { HOME: s.home }), real);
   });
 }
+
+for (const manager of ["share/mise", "home/.asdf"]) {
+  const install = `${manager}/installs/node/24.1.0/bin`;
+
+  test(`gives the shim of ${manager} instead of its versioned folder`, (context) => {
+    const s = sandbox(context);
+    s.program(install, "tb-tool");
+    const shim = s.program(`${manager}/shims`, "tb-tool");
+    s.program("bin", "tb-tool");
+
+    const found = findProgram(
+      "tb-tool",
+      s.env(join(s.tmp, install), join(s.tmp, "bin")),
+    );
+
+    assert.equal(found, shim);
+  });
+
+  test(`without a shim of ${manager} that runs, keeps looking`, (context) => {
+    const s = sandbox(context);
+    s.program(install, "tb-tool");
+    s.program(`${manager}/shims`, "tb-tool", 0o644);
+    const real = s.program("bin", "tb-tool");
+
+    const found = findProgram(
+      "tb-tool",
+      s.env(join(s.tmp, install), join(s.tmp, "bin")),
+    );
+
+    assert.equal(found, real);
+  });
+}
+
+test("looks in the well-known places before a versioned folder", (context) => {
+  const s = sandbox(context);
+  const install = "share/mise/installs/node/24.1.0/bin";
+  s.program(install, "tb-tool");
+  const real = s.program("home/.local/bin", "tb-tool");
+
+  assert.equal(findProgram("tb-tool", s.env(join(s.tmp, install))), real);
+});
+
+test("gives the first versioned path when there is nothing else", (context) => {
+  const s = sandbox(context);
+  const first = s.program("share/mise/installs/node/24.1.0/bin", "tb-tool");
+  s.program("share/mise/installs/node/22.0.0/bin", "tb-tool");
+
+  const found = findProgram(
+    "tb-tool",
+    s.env(dirname(first), join(s.tmp, "share/mise/installs/node/22.0.0/bin")),
+  );
+
+  assert.equal(found, first);
+});
+
+test("knows a mise data folder with another name by MISE_DATA_DIR", (context) => {
+  const s = sandbox(context);
+  const install = "data/installs/node/24.1.0/bin";
+  s.program(install, "tb-tool");
+  const shim = s.program("data/shims", "tb-tool");
+
+  const found = findProgram("tb-tool", {
+    ...s.env(join(s.tmp, install)),
+    MISE_DATA_DIR: join(s.tmp, "data"),
+  });
+
+  assert.equal(found, shim);
+});
 
 test("is null when there is none", (context) => {
   const s = sandbox(context);

@@ -35,6 +35,7 @@ const DEFAULTS = {
   tailscale: false,
   startAtLogin: false,
   repos: {},
+  repoProblems: {},
 };
 
 function sandbox(context) {
@@ -139,6 +140,7 @@ describe("readConfig", () => {
         "acme/gadgets": { path: "/srv/gadgets", permissions: "free" },
         "acme/home": { path: s.home, permissions: "auto" },
       },
+      repoProblems: {},
     });
     assert.equal(readFileSync(s.file, "utf8"), text);
   });
@@ -178,14 +180,22 @@ describe("readConfig", () => {
     ["repos.acme/widgets.path", { path: "~other/x" }],
     ["repos.acme/widgets.permissions", { path: "/x", permissions: "all" }],
   ]) {
-    test(`a repo ${JSON.stringify(entry)} is an error naming ${field}`, (context) => {
+    test(`a repo ${JSON.stringify(entry)} is a problem naming ${field}, and the rest is read`, (context) => {
       const s = sandbox(context);
-      s.write({ repos: { "acme/widgets": entry } });
+      s.write({
+        slots: 3,
+        repos: { "acme/widgets": entry, "acme/gadgets": { path: "/x" } },
+      });
 
-      assert.throws(
-        () => readConfig(s.env),
-        (error) => error.message.includes(`«${field}»`),
-      );
+      const config = readConfig(s.env);
+
+      assert.equal(config.slots, 3);
+      assert.deepEqual(config.repos, {
+        "acme/gadgets": { path: "/x", permissions: "auto" },
+      });
+      assert.deepEqual(Object.keys(config.repoProblems), ["acme/widgets"]);
+      assert.ok(config.repoProblems["acme/widgets"].includes(`«${field}»`));
+      assert.ok(config.repoProblems["acme/widgets"].includes(s.file));
     });
   }
 
@@ -226,10 +236,22 @@ describe("readConfig", () => {
     assert.equal(repoKey(repos, "ACME/WIDGETS"), "Acme/Widgets");
     assert.equal(repoKey(repos, "acme/other"), undefined);
   });
+
+  test("a bad first key is not replaced by a later one that differs in case", (context) => {
+    const s = sandbox(context);
+    s.write({
+      repos: { "Acme/Widgets": {}, "acme/widgets": { path: "/two" } },
+    });
+
+    const config = readConfig(s.env);
+
+    assert.deepEqual(config.repos, {});
+    assert.deepEqual(Object.keys(config.repoProblems), ["Acme/Widgets"]);
+  });
 });
 
 describe("updateConfig", () => {
-  test("keeps unknown keys, the repos as written and the permissions", (context) => {
+  test("keeps unknown keys, the repos as written and the permissions", async (context) => {
     const s = sandbox(context);
     const before = {
       theme: "dark",
@@ -242,7 +264,7 @@ describe("updateConfig", () => {
     s.write(before);
     chmodSync(s.file, 0o640);
 
-    const config = updateConfig(s.env, { slots: 4 });
+    const config = await updateConfig(s.env, { slots: 4 });
 
     assert.equal(config.slots, 4);
     assert.equal(config.repos["acme/widgets"].path, join(s.home, "widgets"));
@@ -251,10 +273,10 @@ describe("updateConfig", () => {
     assert.deepEqual(readdirSync(dirname(s.file)), ["board.json"]);
   });
 
-  test("a new file and its folder are only the user's", (context) => {
+  test("a new file and its folder are only the user's", async (context) => {
     const s = sandbox(context);
 
-    updateConfig(s.env, { tailscale: true });
+    await updateConfig(s.env, { tailscale: true });
 
     assert.deepEqual(s.read(), { tailscale: true });
     assert.equal(statSync(s.file).mode & 0o777, 0o600);
@@ -262,7 +284,7 @@ describe("updateConfig", () => {
   });
 
   for (const exists of [true, false]) {
-    test(`a symlink to a file that ${exists ? "exists" : "is not there"} is written through`, (context) => {
+    test(`a symlink to a file that ${exists ? "exists" : "is not there"} is written through`, async (context) => {
       const s = sandbox(context);
       const target = join(s.tmp, "dotfiles", "board.json");
       mkdirSync(dirname(target), { recursive: true });
@@ -270,7 +292,7 @@ describe("updateConfig", () => {
       mkdirSync(dirname(s.file), { recursive: true });
       symlinkSync(join("..", "..", "dotfiles", "board.json"), s.file);
 
-      updateConfig(s.env, { slots: 4 });
+      await updateConfig(s.env, { slots: 4 });
 
       assert.equal(lstatSync(s.file).isSymbolicLink(), true);
       assert.equal(s.read(target).slots, 4);
@@ -278,11 +300,16 @@ describe("updateConfig", () => {
     });
   }
 
-  test("ignores repos, unknown keys and undefined in the change", (context) => {
+  test("ignores repos, unknown keys and undefined in the change", async (context) => {
     const s = sandbox(context);
     s.write({ slots: 3, repos: { "acme/widgets": { path: "/x" } } });
 
-    updateConfig(s.env, { repos: {}, other: 1, slots: undefined, port: 5000 });
+    await updateConfig(s.env, {
+      repos: {},
+      other: 1,
+      slots: undefined,
+      port: 5000,
+    });
 
     assert.deepEqual(s.read(), {
       slots: 3,
@@ -291,37 +318,73 @@ describe("updateConfig", () => {
     });
   });
 
-  test("an invalid value is refused naming the field, and writes nothing", (context) => {
+  test("an invalid value is refused naming the field, and writes nothing", async (context) => {
     const s = sandbox(context);
     s.write('{"slots":3}');
 
-    assert.throws(() => updateConfig(s.env, { slots: 21 }), /«slots»/);
+    await assert.rejects(updateConfig(s.env, { slots: 21 }), /«slots»/);
     assert.equal(readFileSync(s.file, "utf8"), '{"slots":3}');
     assert.equal(existsSync(s.lock), false);
   });
 
-  test("a broken file is left alone", (context) => {
+  test("a broken file is left alone", async (context) => {
     const s = sandbox(context);
     s.write("{ broken");
 
-    assert.throws(() => updateConfig(s.env, { slots: 4 }));
+    await assert.rejects(updateConfig(s.env, { slots: 4 }));
     assert.equal(readFileSync(s.file, "utf8"), "{ broken");
     assert.equal(existsSync(s.lock), false);
   });
 
-  test("with the lock of a live process, waits and then fails without writing", (context) => {
+  test("with the lock of a live process, waits and then fails without writing", async (context) => {
     const s = sandbox(context);
     s.write('{"slots":3}');
     s.hold(process.pid);
     const start = Date.now();
 
-    assert.throws(
-      () => updateConfig(s.env, { slots: 4 }),
-      (error) => error.message.includes(s.lock),
+    await assert.rejects(updateConfig(s.env, { slots: 4 }), (error) =>
+      error.message.includes(s.lock),
     );
     assert.ok(Date.now() - start >= 2500, "it did not wait");
     assert.equal(readFileSync(s.file, "utf8"), '{"slots":3}');
     assert.equal(existsSync(s.lock), true);
+  });
+
+  test("waits without blocking the process", async (context) => {
+    const s = sandbox(context);
+    s.hold(process.pid);
+    let released = false;
+    setTimeout(() => {
+      rmSync(s.lock, { recursive: true });
+      released = true;
+    }, 200);
+
+    const config = await updateConfig(s.env, { slots: 4 });
+
+    assert.equal(released, true);
+    assert.equal(config.slots, 4);
+  });
+
+  test("calls of this process at once all end up in the file", async (context) => {
+    const s = sandbox(context);
+
+    await Promise.all([
+      updateConfig(s.env, { slots: 4 }),
+      updateConfig(s.env, { port: 5000 }),
+    ]);
+
+    assert.deepEqual(s.read(), { slots: 4, port: 5000 });
+  });
+
+  test("a bad repo does not stop a change, and stays as written", async (context) => {
+    const s = sandbox(context);
+    const repos = { "acme/widgets": { path: "relative" } };
+    s.write({ repos });
+
+    const config = await updateConfig(s.env, { slots: 4 });
+
+    assert.ok(config.repoProblems["acme/widgets"]);
+    assert.deepEqual(s.read(), { repos, slots: 4 });
   });
 
   test("writes once a held lock is released", async (context) => {
@@ -340,33 +403,33 @@ describe("updateConfig", () => {
     assert.equal(s.read().slots, 4);
   });
 
-  test("takes over the lock of a dead process", (context) => {
+  test("takes over the lock of a dead process", async (context) => {
     const s = sandbox(context);
     s.hold(deadPid());
 
-    updateConfig(s.env, { slots: 4 });
+    await updateConfig(s.env, { slots: 4 });
 
     assert.equal(s.read().slots, 4);
     assert.deepEqual(readdirSync(dirname(s.file)), ["board.json"]);
   });
 
-  test("takes over an old lock without a pid", (context) => {
+  test("takes over an old lock without a pid", async (context) => {
     const s = sandbox(context);
     s.hold(null);
     const old = new Date(Date.now() - 60_000);
     utimesSync(s.lock, old, old);
 
-    updateConfig(s.env, { slots: 4 });
+    await updateConfig(s.env, { slots: 4 });
 
     assert.equal(s.read().slots, 4);
     assert.equal(existsSync(s.lock), false);
   });
 
-  test("a recent lock without a pid counts as held", (context) => {
+  test("a recent lock without a pid counts as held", async (context) => {
     const s = sandbox(context);
     s.hold(null);
 
-    assert.throws(() => updateConfig(s.env, { slots: 4 }));
+    await assert.rejects(updateConfig(s.env, { slots: 4 }));
     assert.equal(existsSync(s.file), false);
   });
 

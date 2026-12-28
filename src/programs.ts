@@ -4,10 +4,16 @@
  */
 import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join, sep } from "node:path";
+import { basename, delimiter, isAbsolute, join, sep } from "node:path";
 
 /** The folder that holds the shims of each cmux session. */
 const SHIMS = "cmux-cli-shims";
+
+/** The folders of mise and asdf, which keep one folder per version under `installs`. */
+const MANAGERS = ["mise", ".asdf"];
+
+/** The fewest parts of a path from its `installs` on: it, the tool, version and program. */
+const AFTER_INSTALLS = 4;
 
 /**
  * Where programs are usually installed, for when `PATH` does not say.
@@ -46,8 +52,30 @@ function isProgram(file: string): boolean {
 }
 
 /**
+ * The shim that stands for a program found in a versioned folder of mise or asdf,
+ * `<manager>/installs/<tool>/<version>/…`.
+ * @param file - Where it was found.
+ * @param env - Its `MISE_DATA_DIR` and `ASDF_DATA_DIR` name other folders of theirs.
+ * @returns Where the shim would be; null if the folder is not one of theirs.
+ */
+function shimOf(file: string, env: NodeJS.ProcessEnv): string | null {
+  const parts = file.split(sep);
+  const installs = parts.lastIndexOf("installs");
+  // NOTE: after `installs` come at least the tool, its version and the program.
+  if (installs < 1 || parts.length - installs < AFTER_INSTALLS) return null;
+  const manager = parts.slice(0, installs).join(sep);
+  const known =
+    MANAGERS.includes(basename(manager)) ||
+    manager === env.MISE_DATA_DIR ||
+    manager === env.ASDF_DATA_DIR;
+
+  return known ? join(manager, "shims", basename(file)) : null;
+}
+
+/**
  * Finds a program in `PATH` and then in the usual places. Shims of a cmux session and
- * relative entries are skipped.
+ * relative entries are skipped. A versioned folder of mise or asdf gives its shim; without
+ * one it is only used if there is nothing else, since an upgrade removes it.
  * @param name - What it is called on disk.
  * @param env - Its `PATH` and `HOME` are used.
  * @returns Its path as found, not where its symlinks lead, which may change with each
@@ -62,10 +90,16 @@ export function findProgram(
     .split(delimiter)
     .filter((folder) => !folder.split(sep).includes(SHIMS));
 
-  const found = [...inPath, ...knownFolders(name, env)]
-    .filter((folder) => isAbsolute(folder))
-    .map((folder) => join(folder, name))
-    .find((file) => isProgram(file));
+  let versioned: string | null = null;
+  for (const folder of [...inPath, ...knownFolders(name, env)]) {
+    if (!isAbsolute(folder)) continue;
+    const file = join(folder, name);
+    if (!isProgram(file)) continue;
+    const shim = shimOf(file, env);
+    if (shim === null) return file;
+    if (isProgram(shim)) return shim;
+    versioned ??= file;
+  }
 
-  return found ?? null;
+  return versioned;
 }
