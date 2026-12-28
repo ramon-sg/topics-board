@@ -130,6 +130,85 @@ test("a page seen again after a while opens its notices again", async (context) 
   assert.equal(b.asked("/api/board").length, 2);
 });
 
+/** Hides the page or shows it. */
+function hide(b, hidden) {
+  document.hidden = hidden;
+  b.fire("visibilitychange");
+}
+
+test("a page hidden for a minute stops listening, and says nothing", async (context) => {
+  const b = start(context, () => [200, BOARD]);
+  await b.breathe();
+  hide(b, true);
+  await b.pass(59_000);
+  assert.equal(b.source().closed, false);
+  await b.pass(1000);
+  assert.equal(b.source().closed, true);
+  const before = [b.calls.length, b.sources.length, b.told.length];
+  await b.pass(3_600_000);
+  b.fire("online");
+  await b.pass(60_000);
+  assert.deepEqual([b.calls.length, b.sources.length, b.told.length], before);
+
+  hide(b, false);
+  assert.equal(b.source().closed, false, "at once");
+  assert.equal(b.sources.length, before[1] + 1);
+  await b.pass(60_000);
+  assert.ok(!b.told.some((one) => one.startsWith("lost")), b.told.join());
+});
+
+test("one hidden for less goes on with the same notices", async (context) => {
+  const b = start(context, () => [200, BOARD]);
+  await b.breathe();
+  hide(b, true);
+  await b.pass(20_000);
+  hide(b, false);
+  b.source().send("beat");
+  await b.pass(50_000);
+  assert.equal(b.sources.length, 1);
+  assert.equal(b.source().closed, false);
+});
+
+test("one that starts hidden also stops, and one that lost the panel stops trying", async (context) => {
+  const b = browser(context, () => {
+    throw new TypeError("down");
+  });
+  document.hidden = true;
+  const told = [];
+  new Live({
+    board: () => {},
+    found: () => {},
+    lost: (reason) => told.push(reason),
+  }).start();
+  await b.pass(61_000);
+  const { length } = b.calls;
+  await b.pass(600_000);
+  assert.equal(b.calls.length, length);
+  assert.equal(b.source().closed, true);
+});
+
+test("a read that fails while it rests is not told", async (context) => {
+  let fail;
+  let count = 0;
+  const b = start(
+    context,
+    boardOr(() => {
+      count += 1;
+      return count === 1
+        ? [200, BOARD]
+        : new Promise((_resolve, reject) => (fail = reject));
+    }),
+  );
+  await b.breathe();
+  hide(b, true);
+  await b.pass(59_000);
+  void b.live.look();
+  await b.pass(2000);
+  fail(new TypeError("cut"));
+  await b.pass(60_000);
+  assert.ok(!b.told.includes("lost null"), b.told.join());
+});
+
 test("an action cut off is sent again for a minute at most", async (context) => {
   const b = browser(context, () => {
     throw new TypeError("down");

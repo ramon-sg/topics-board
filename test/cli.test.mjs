@@ -135,7 +135,11 @@ for (const [cli, signal] of [
     const url = await panel.ready;
 
     const health = await (await fetch(`${url}/api/health`)).json();
-    assert.deepEqual(health, { ok: true, version: own.version });
+    assert.deepEqual(health, {
+      ok: true,
+      name: "topics-board",
+      version: own.version,
+    });
     const page = await (await fetch(url)).text();
     assert.match(page, /<title>Temas<\/title>/);
     const board = await (await fetch(`${url}/api/board`)).json();

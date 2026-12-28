@@ -48,7 +48,7 @@ export interface PanelOptions {
   /** What the actions use, for what is not as usual. */
   tools?: Pick<ActionTools, "open" | "close" | "closePreview">;
   readerTimes?: ReaderTimes;
-  eventTimes?: EventTimes;
+  eventTimes?: Partial<EventTimes>;
   log?: (line: string) => void;
 }
 
@@ -58,6 +58,9 @@ export interface Panel {
   /** Ends it, after the actions that go on, if they do not take long. */
   stop: () => Promise<void>;
 }
+
+/** What the panel calls itself, so nobody takes another program for it. */
+const NAME = "topics-board";
 
 /** The only address where it listens. */
 const ADDRESS = "127.0.0.1";
@@ -259,8 +262,9 @@ class Router {
       throw notAllowed([...READING, ...WRITING]);
     }
 
-    const [path = ""] = (exchange.request.url ?? "").split("?", 1);
-    const route = this.#find(path, exchange);
+    const [path = "", query = ""] = (exchange.request.url ?? "").split("?", 2);
+    const isQuiet = new URLSearchParams(query).get("quiet") === "1";
+    const route = this.#find(path, exchange, isQuiet);
     if (route === null) {
       throw new HttpError(STATUS.notFound, messages.server.notFound);
     }
@@ -280,9 +284,10 @@ class Router {
    * Finds what an address does.
    * @param path - It, without what follows `?`.
    * @param exchange - The request.
+   * @param isQuiet - Whether it asks for few reads.
    * @returns Null if there is no such address.
    */
-  #find(path: string, exchange: Exchange): Route | null {
+  #find(path: string, exchange: Exchange, isQuiet: boolean): Route | null {
     const { request, response } = exchange;
     const file = this.#files.get(path);
     if (file !== undefined) {
@@ -303,6 +308,7 @@ class Router {
           read: () =>
             sendJson(request, response, {
               ok: true,
+              name: NAME,
               version: this.#options.version,
             }),
         };
@@ -319,7 +325,7 @@ class Router {
           },
         };
       case "/api/events":
-        return { read: () => this.#events.add(request, response) };
+        return { read: () => this.#events.add(request, response, isQuiet) };
       case "/api/config":
         return { write: async () => this.#configure(exchange) };
       default:

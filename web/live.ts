@@ -33,6 +33,9 @@ const FRESH_MS = 5000;
 const INSIST_MS = 60_000;
 const TRY_AGAIN_MS = 2000;
 
+/** How long the page is hidden before it lets go of the panel: each one that listens makes it read. */
+const REST_AFTER_MS = 60_000;
+
 /** How long the notices may say nothing before they are taken for dead. */
 const SILENCE_MS = 60_000;
 
@@ -156,6 +159,11 @@ export class Live {
 
   #hiddenAt: number | null = null;
 
+  #rest: ReturnType<typeof setTimeout> | undefined;
+
+  /** Whether it let go of the panel because nobody looks. */
+  #isResting = false;
+
   constructor(events: LiveEvents) {
     this.#events = events;
   }
@@ -166,8 +174,9 @@ export class Live {
   start(): void {
     this.#open();
     void this.look();
+    if (document.hidden) this.#hide();
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) this.#hiddenAt = Date.now();
+      if (document.hidden) this.#hide();
       else this.#wake();
     });
 
@@ -203,7 +212,7 @@ export class Live {
     if (answer.reached && Array.isArray(answer.data.cards)) {
       this.#show(answer.data as unknown as PageState);
       if (this.#source === null) this.#retryLater();
-    } else if (turn === this.#turn) {
+    } else if (turn === this.#turn && !this.#isResting) {
       this.#lose(answer.reached ? answer.data.error : null);
     }
   }
@@ -221,13 +230,28 @@ export class Live {
 
   /** Opens the notices again and reads: those of before may be dead without telling. */
   #reopen(): void {
+    if (this.#isResting) return;
     this.#failures = 0;
     this.#open();
     void this.look();
   }
 
+  /** Nobody sees the page. After a while it stops listening, and says nothing of it. */
+  #hide(): void {
+    this.#hiddenAt = Date.now();
+    clearTimeout(this.#rest);
+    this.#rest = setTimeout(() => {
+      this.#isResting = true;
+      clearTimeout(this.#retry);
+      this.#source?.close();
+      this.#source = null;
+    }, REST_AFTER_MS);
+  }
+
   /** The page is seen again. */
   #wake(): void {
+    clearTimeout(this.#rest);
+    this.#isResting = false;
     const away = Date.now() - (this.#hiddenAt ?? 0);
     if (this.#source === null || away > BEAT_EVERY_MS) this.#reopen();
     else void this.look();
@@ -293,6 +317,7 @@ export class Live {
   /** Reads again after a while, longer each time, and listens again if it was cut. */
   #retryLater(): void {
     clearTimeout(this.#retry);
+    if (this.#isResting) return;
     const delay = Math.min(
       FIRST_DELAY_MS * 2 ** this.#failures,
       LONGEST_DELAY_MS,
