@@ -760,7 +760,7 @@ test("the board has no folders nor names of the sessions; the places do", () => 
     repo: "acme/widgets",
     checkout: "/work/widgets",
     worktree: worktree("feat/list"),
-    workspace: "w:1",
+    workspaces: ["w:1"],
     session: all.sessions[0],
   });
 });

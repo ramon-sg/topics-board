@@ -68,6 +68,45 @@ Opciones:
     warnings: (count: number): string =>
       `Avisos de issue-flow: ${count}. Míralos con issue-flow topics list en ese repo.`,
   },
+  terminal: {
+    badName: (name: string): string => `«${name}» no es el id de un tema.`,
+    control:
+      "No se puede correr un comando con saltos de línea u otros controles.",
+    noCmux: "No se encuentra cmux. Instálalo o elige otra terminal en Ajustes.",
+    silent:
+      "cmux no responde. Ábrelo y activa su modo de automatización, o elige otra terminal en Ajustes.",
+    notOpened: "cmux no pudo abrir la terminal. Vuelve a intentar.",
+    maybeOpened:
+      "cmux no dijo si abrió la terminal. Míralo ahí antes de volver a intentar.",
+    noOpen: "No se pudo abrir la terminal de este equipo.",
+    unsafeFolder:
+      "La carpeta de topics-board en la caché no es solo tuya, y otro podría cambiar lo que se corre. Bórrala y vuelve a intentar.",
+  },
+  start: {
+    full: "Cupo completo. Cierra un tema o sube el cupo en Ajustes.",
+    starting: "Ya se está abriendo.",
+    "no-guard":
+      "Ese repo no tiene claude-repo-guard en este equipo, y Claude pediría permiso a cada paso. Instálalo con agent-kitchen apply.",
+    "not-free": "Ese tema ya no se puede empezar. Actualiza el panel.",
+    "not-open":
+      "Ese tema ya tiene una sesión abierta o ya no tiene un PR abierto. Actualiza el panel.",
+  },
+  close: {
+    done: "Cerrado. Se borró su worktree.",
+    onlyTerminal:
+      "Se cerró su terminal. No se encontró un worktree suyo; si queda uno, sigue ahí.",
+    dirty:
+      "No se tocó su worktree: tiene cambios sin commitear, algo de git a medias, un submódulo u otro worktree dentro.",
+    unpushed:
+      "No se tocó su worktree: tiene commits que no están en GitHub, o no se pudo comprobar.",
+    locked: "No se tocó nada: alguien bloqueó su worktree a mano.",
+    own: "No se tocó nada: el panel corre dentro de su worktree.",
+    working: "No se tocó nada: ahí hay una sesión de Claude trabajando.",
+    kept: "Su worktree y su terminal siguen ahí. Míralo con issue-flow worktree prune.",
+    busy: "Su worktree ya no está, pero la terminal sigue abierta: algo corre en ella o cmux no respondió.",
+    noProcesses:
+      "No se tocó nada: no se pudo ver qué procesos corren en su worktree.",
+  },
   expected: {
     integer: (min: number, max: number): string =>
       `un número entero de ${min} a ${max}`,

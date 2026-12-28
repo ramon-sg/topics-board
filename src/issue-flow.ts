@@ -113,16 +113,18 @@ function pinnedVersion(
 }
 
 /**
- * The folder with one install per version.
+ * A folder of the panel in the cache of the user.
  * @param env - Its `XDG_CACHE_HOME`, if it is absolute, and `HOME` are used.
+ * @param name - What it is for.
  * @returns Its path.
+ * @example cacheFolder({ HOME: "/home/ana" }, "x") // "/home/ana/.cache/topics-board/x"
  */
-function cacheFolder(env: NodeJS.ProcessEnv): string {
+export function cacheFolder(env: NodeJS.ProcessEnv, name: string): string {
   const xdg = env.XDG_CACHE_HOME;
   const cache =
     xdg !== undefined && isAbsolute(xdg) ? xdg : join(homeOf(env), ".cache");
 
-  return join(cache, "topics-board", "issue-flow");
+  return join(cache, "topics-board", name);
 }
 
 /**
@@ -161,11 +163,12 @@ function isOwnFolder(folder: string): boolean {
 }
 
 /**
- * Makes the folder of the installs if it is not there.
- * @param cache - Its path.
+ * Makes a folder of the panel if it is not there.
+ * @param cache - Its path, as `cacheFolder` gives it.
  * @returns Whether it and the one it is in are only the user's.
+ * @example isSafeCache(cacheFolder(process.env, "issue-flow"))
  */
-function isSafeCache(cache: string): boolean {
+export function isSafeCache(cache: string): boolean {
   try {
     mkdirSync(cache, { recursive: true, mode: OWN_FOLDER });
 
@@ -358,7 +361,7 @@ export async function issueFlow(
   const { version } = pinned;
 
   const { env, runtime } = programs;
-  const cache = cacheFolder(env);
+  const cache = cacheFolder(env, "issue-flow");
   if (!isSafeCache(cache)) return { problem: messages.repos.unsafeCache(repo) };
   deleteLeftovers(cache);
 

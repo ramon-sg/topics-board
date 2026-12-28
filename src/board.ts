@@ -198,7 +198,7 @@ function isToClose(listed: Listed, place: Place | undefined): boolean {
   if (topic.prs.some(({ state }) => state === "OPEN")) return false;
 
   // NOTE: without an open PR, the worktree of the place is the one of a merged PR.
-  return !!place?.worktree || place?.workspace != null;
+  return !!place?.worktree || !!place?.workspaces.length;
 }
 
 /**

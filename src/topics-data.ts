@@ -28,8 +28,11 @@ const SLUG = "[a-z0-9]+(?:-[a-z0-9]+)*";
 /** How a repo is written: `owner/name`. */
 const REPO = String.raw`[\w-]+\/(?!\.{1,2}(?:$|:))[\w.-]+`;
 
+/** An id, whole. Only what matches it goes in a command. */
+export const ID = new RegExp(`^${SLUG}$`, "u");
+
 /** Reads the id of a topic or a group, or the name of a concession. */
-const slug = nameOf(new RegExp(`^${SLUG}$`, "u"));
+const slug = nameOf(ID);
 
 /** Reads the name of a repo. */
 const repoName = nameOf(new RegExp(`^${REPO}$`, "u"));

@@ -3,8 +3,8 @@
  * It is only for the server: the paths here never go in the board. It does not read
  * anything: it gets what was read.
  */
-import { sep } from "node:path";
 import { repoKey, type Config } from "./config.js";
+import { isInside } from "./paths.js";
 import type { RepoData, RepoProblem } from "./repos.js";
 import type { Session } from "./sessions.js";
 import type { Topic } from "./topics-data.js";
@@ -45,8 +45,8 @@ export interface Place {
   checkout: string | null;
   /** The one on the branch of its open PR or, without one, of its merged PR. */
   worktree: Worktree | null;
-  /** The `ref` of the terminal titled with its id, unless two topics may claim it. */
-  workspace: string | null;
+  /** The `ref` of each terminal titled with its id, unless two topics may claim them. */
+  workspaces: string[];
   session: Session | null;
 }
 
@@ -121,16 +121,6 @@ export function listTopics(
           repo: repoKey(known, topic.repo) ?? topic.repo,
         })),
   );
-}
-
-/**
- * Whether a path is a folder or something in it.
- * @param folder - The one that may hold it.
- * @param path - What is looked for.
- * @returns True if so.
- */
-function isInside(folder: string, path: string): boolean {
-  return path === folder || path.startsWith(`${folder}${sep}`);
 }
 
 /**
@@ -232,30 +222,36 @@ function topicsOfSession(
 }
 
 /**
- * The terminal of a topic: titled with its id and open in a checkout of its repo.
+ * The terminals of a topic: titled with its id and open in a checkout of the repo where it is
+ * worked or of the one that lists it, which is where the panel opens it.
  * @param listed - The topic.
  * @param topics - All of them: two may have the same id in different main repos.
  * @param input - What was read.
- * @returns Its `ref`; null without one, or if another topic may claim it.
+ * @returns The `ref` of each one; none if another topic may claim them.
  */
-function workspaceOf(
+function workspacesOf(
   listed: Listed,
   topics: Listed[],
   input: BoardInput,
-): string | null {
-  const { topic, repo } = listed;
-  const claims = topics.filter(
-    (other) => other.topic.id === topic.id && other.repo === repo,
+): string[] {
+  const { key, topic, repo, data } = listed;
+  const repos = [repo, data.repo];
+  const isClaimed = topics.some(
+    (other) =>
+      other.key !== key &&
+      other.topic.id === topic.id &&
+      (repos.includes(other.repo) || repos.includes(other.data.repo)),
   );
 
-  if (claims.length > 1) return null;
+  if (isClaimed) return [];
 
-  return (
-    input.workspaces.find(
+  return input.workspaces
+    .filter(
       ({ title, cwd }) =>
-        title === topic.id && isInRepo(input.worktrees[repo], cwd),
-    )?.ref ?? null
-  );
+        title === topic.id &&
+        repos.some((one) => isInRepo(input.worktrees[one], cwd)),
+    )
+    .map(({ ref }) => ref);
 }
 
 /**
@@ -318,7 +314,7 @@ export function findPlaces(input: BoardInput): Map<string, Place> {
         repo: listed.repo,
         checkout: checkoutOf(listed.repo),
         worktree: freeWorktreeOf(listed),
-        workspace: workspaceOf(listed, topics, input),
+        workspaces: workspacesOf(listed, topics, input),
         session: null,
       },
     ]),
