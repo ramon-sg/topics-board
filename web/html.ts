@@ -65,14 +65,27 @@ export function withCode(text: string): Html {
 const SITES = ["github.com", "claude.ai"];
 
 /**
+ * Reads an address. `URL.canParse` needs Safari 17.
+ * @param address - It.
+ * @returns It in parts; null if it is not one.
+ */
+function parse(address: string): URL | null {
+  try {
+    return new URL(address);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Checks an address that came in the data.
  * @param address - It.
  * @returns It, or null if it is not a page of GitHub or Claude.
  * @example safeLink("javascript:alert(1)") // null
  */
 export function safeLink(address: string | null): string | null {
-  if (address === null || !URL.canParse(address)) return null;
-  const url = new URL(address);
+  const url = parse(address ?? "");
+  if (url === null) return null;
   const isKnown = url.protocol === "https:" && SITES.includes(url.host);
 
   return isKnown && url.username === "" && url.password === ""
@@ -85,10 +98,16 @@ export function safeLink(address: string | null): string | null {
  * @param address - Where to.
  * @param label - What it says.
  * @param style - Its class.
+ * @param about - The id of what it is for, if its label does not say it.
  * @returns It, or only the text if the address is not one of those sites.
  * @example link("https://github.com/acme/widgets/pull/8", "PR #8")
  */
-export function link(address: string | null, label: string, style = ""): Html {
+export function link(
+  address: string | null,
+  label: string,
+  style = "",
+  about = "",
+): Html {
   const href = safeLink(address);
   if (href === null) return html`${label}`;
 
@@ -99,6 +118,7 @@ export function link(address: string | null, label: string, style = ""): Html {
     rel="noopener noreferrer"
     data-do="link"
     data-on="${href}"
+    ${about !== "" && html` aria-describedby="${about}"`}
     >${label}</a
   >`;
 }

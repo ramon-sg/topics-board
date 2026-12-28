@@ -29,9 +29,12 @@ const LONGEST_DELAY_MS = 30_000;
 /** How soon the focus does not ask again for what was just read. */
 const FRESH_MS = 5000;
 
-/** How many times an action is sent if the connection is cut, and how long between. */
-const TRIES = 5;
+/** How long an action is sent again if the connection is cut, and how often. */
+const INSIST_MS = 60_000;
 const TRY_AGAIN_MS = 2000;
+
+/** How long the notices may say nothing before they are taken for dead. */
+const SILENCE_MS = 60_000;
 
 /**
  * Waits.
@@ -57,24 +60,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * Asks the panel for something.
  * @param path - Its address.
  * @param options - Of `fetch`.
- * @returns What it answered.
+ * @returns What it answered. What is not of the panel, as the error of a proxy, does not count.
  */
 async function ask(path: string, options: RequestInit): Promise<Answer> {
   try {
     const response = await fetch(path, { cache: "no-store", ...options });
-    const text = await response.text();
-    let data: unknown = null;
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = null;
-    }
+    const data: unknown = JSON.parse(await response.text());
 
-    return {
-      reached: true,
-      status: response.status,
-      data: isRecord(data) ? data : { error: texts.results.odd },
-    };
+    return isRecord(data)
+      ? { reached: true, status: response.status, data }
+      : { reached: false };
   } catch {
     return { reached: false };
   }
@@ -108,17 +103,20 @@ export async function write(path: string, body: object = {}): Promise<Answer> {
 
 /**
  * Asks the panel to do something with a topic. If the connection is cut it is asked again:
- * the panel joins it to the one that goes on.
+ * the panel joins it to the one that goes on. After a minute it is not, nor when a phone that
+ * slept wakes up: the person may no longer want it.
  * @param path - Its address.
  * @returns What it answered.
  */
 export async function act(path: string): Promise<Answer> {
-  for (let left = TRIES - 1; ; left -= 1) {
+  const startedAt = Date.now();
+  for (;;) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- each try waits for the one before
     const answer = await write(path);
-    if (answer.reached || left === 0) return answer;
+    if (answer.reached) return answer;
     // oxlint-disable-next-line eslint/no-await-in-loop -- each try waits for the one before
     await wait(TRY_AGAIN_MS);
+    if (Date.now() - startedAt > INSIST_MS) return answer;
   }
 }
 
@@ -147,6 +145,15 @@ export class Live {
 
   #hasRead = false;
 
+  /** When the notices last said something. */
+  #heardAt = 0;
+
+  /** The number of the last thing that was read or asked for: a failure of before is old. */
+  #turn = 0;
+
+  /** Whether the panel said why it could not read: only a board clears that. */
+  #hasReason = false;
+
   #hiddenAt: number | null = null;
 
   constructor(events: LiveEvents) {
@@ -174,7 +181,10 @@ export class Live {
     });
 
     setInterval(() => {
-      if (!document.hidden) void this.#beat();
+      if (document.hidden) return;
+      const silence = Date.now() - this.#heardAt;
+      if (this.#source !== null && silence >= SILENCE_MS) this.#reopen();
+      else void this.#beat();
     }, BEAT_EVERY_MS);
   }
 
@@ -183,20 +193,19 @@ export class Live {
    */
   async look(): Promise<void> {
     this.#readAt = Date.now();
+    this.#turn += 1;
+    const turn = this.#turn;
     const answer = await read(
       "/api/board",
       this.#hasRead ? READ_MS : FIRST_READ_MS,
     );
 
-    if (!answer.reached) this.#lose(null);
-    else if (Array.isArray(answer.data.cards)) {
+    if (answer.reached && Array.isArray(answer.data.cards)) {
       this.#show(answer.data as unknown as PageState);
-    } else {
-      const { error } = answer.data;
-      this.#lose(typeof error === "string" ? error : texts.results.odd);
+      if (this.#source === null) this.#retryLater();
+    } else if (turn === this.#turn) {
+      this.#lose(answer.reached ? answer.data.error : null);
     }
-
-    if (this.#source === null) this.#retryLater();
   }
 
   /**
@@ -205,6 +214,7 @@ export class Live {
    */
   #show(board: PageState): void {
     this.#hasRead = true;
+    this.#hasReason = false;
     this.#events.board(board);
     this.#events.found();
   }
@@ -229,9 +239,12 @@ export class Live {
     this.#source?.close();
     const source = new EventSource("/api/events");
     this.#source = source;
+    this.#heardAt = Date.now();
+    source.addEventListener("beat", () => this.#heard());
     source.addEventListener("board", (event: MessageEvent<string>) => {
-      this.#failures = 0;
+      this.#heard();
       this.#readAt = Date.now();
+      this.#turn += 1;
       this.#show(JSON.parse(event.data) as PageState);
     });
 
@@ -243,27 +256,41 @@ export class Live {
     });
   }
 
+  /** The notices are alive. */
+  #heard(): void {
+    this.#heardAt = Date.now();
+    if (!this.#hasReason) this.#failures = 0;
+  }
+
   /** Asks if the panel is there: a connection may die without telling. */
   async #beat(): Promise<void> {
+    const turn = this.#turn;
+    const askedAt = Date.now();
     const answer = await read("/api/health", BEAT_MS);
     if (answer.reached) {
-      if (this.#source !== null) this.#events.found();
-    } else this.#lose(null);
+      if (this.#source !== null && !this.#hasReason) this.#events.found();
+    } else if (turn === this.#turn && this.#heardAt < askedAt) this.#lose(null);
   }
 
   /**
-   * Tells that the panel is not there, and looks for it again.
-   * @param reason - What it said, if it did.
+   * Tells that there is nothing new to show, and looks for it again.
+   * @param reason - What the panel said; null if it did not answer.
    */
-  #lose(reason: string | null): void {
-    this.#events.lost(reason);
-    if (reason !== null && this.#source !== null) return;
-    this.#source?.close();
-    this.#source = null;
+  #lose(reason: unknown): void {
+    this.#hasReason = reason !== null;
+    if (reason === null) {
+      this.#source?.close();
+      this.#source = null;
+      this.#events.lost(null);
+    } else {
+      const { odd } = texts.results;
+      this.#events.lost(typeof reason === "string" ? reason : odd);
+    }
+
     this.#retryLater();
   }
 
-  /** Listens again after a while, longer each time. */
+  /** Reads again after a while, longer each time, and listens again if it was cut. */
   #retryLater(): void {
     clearTimeout(this.#retry);
     const delay = Math.min(
@@ -273,7 +300,7 @@ export class Live {
 
     this.#failures += 1;
     this.#retry = setTimeout(() => {
-      this.#open();
+      if (this.#source === null) this.#open();
       void this.look();
     }, delay);
   }

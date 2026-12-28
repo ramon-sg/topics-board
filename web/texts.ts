@@ -47,6 +47,7 @@ export const texts = {
     help: "Revisa que el Mac esté encendido y que el panel esté abierto.",
     retry: RETRY,
     failed: "El panel tuvo un problema",
+    back: "Volvió la conexión con el panel",
   },
   sections: {
     yours: {
@@ -104,6 +105,7 @@ export const texts = {
     working: (ago: string): string =>
       ago === "" ? "En desarrollo" : `En desarrollo, último cambio${ago}`,
     justStarted: "Recién empezado",
+    untaken: "Tiene issue y nadie lo está trabajando",
     noSession: "Tiene issue, pero no hay una sesión abierta en este Mac",
     canStart: "Se puede empezar",
     hasSession: "Libre, pero ya tiene una sesión abierta",
@@ -175,11 +177,19 @@ export const texts = {
   },
   results: {
     lost: "Se cortó la conexión y no se sabe si alcanzó a hacerse. Míralo aquí antes de volver a intentar.",
+    unknownClose:
+      "No se sabe si se cerró: se cortó la conexión. Cuando vuelva, aquí se ve cómo quedó.",
+    stillOpen: "Sigue abierto. Puedes volver a cerrarlo.",
+    closedLater: (title: string): string => `Se cerró «${title}»`,
     odd: "El panel respondió algo que no se entiende. Actualiza la página.",
-    summary: (closed: number, failed: number): string =>
-      failed === 0
-        ? plural(closed, "tema cerrado", "temas cerrados")
-        : `${plural(closed, "tema cerrado", "temas cerrados")}, ${failed} sin cerrar`,
+    summary: (closed: number, kept: number, unknown: number): string =>
+      [
+        plural(closed, "tema cerrado", "temas cerrados"),
+        kept > 0 && `${kept} sin cerrar`,
+        unknown > 0 && `${unknown} sin saber`,
+      ]
+        .filter(Boolean)
+        .join(", "),
   },
   filters: {
     label: "Qué temas ver",
@@ -261,11 +271,20 @@ export const texts = {
     closing: "Cerrando…",
     closed: "Cerrado",
     kept: "No se cerró",
+    lost: "No se sabe si se cerró",
+    lostHelp: "Se cortó la conexión. Cuando vuelva, aquí se ve cómo quedó.",
+    open: "Sigue abierto",
+    skipped: "No se intentó",
+    notNow: "Este tema ya no está por cerrar.",
+    confirm: (count: number): string =>
+      count > 1 ? `Sí, cerrar los ${count}` : "Sí, cerrar",
     keepGoing: "Puedes salir de aquí: sigue cerrando igual.",
   },
   settings: {
     title: "Ajustes",
     slots: "Temas a la vez",
+    chosen: (count: number): string =>
+      plural(count, "tema a la vez", "temas a la vez"),
     less: "Uno menos",
     more: "Uno más",
     slotsHelp:

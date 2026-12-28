@@ -3,6 +3,7 @@ import type { Decisions } from "../src/decisions.js";
 import { act, read, write, type Answer } from "./live.js";
 import type { Page } from "./page.js";
 import {
+  confirmableKeys,
   countClosings,
   type Action,
   type Closing,
@@ -19,11 +20,24 @@ const SLOW_MS = 180_000;
 /** How long is waited after the last touch before saving how many topics at once. */
 const SAVE_MS = 600;
 
+/** How long the button that closes has to be there: a touch meant for what was before is not. */
+const NOTICE_MS = 600;
+
 /** How an action ended. */
 interface Outcome {
   ok: boolean;
+  /** Whether the panel answered: without that, it is not known if it was done. */
+  known: boolean;
   text: string;
   reason: string | null;
+}
+
+/** A closing without an answer. */
+interface Doubt {
+  /** Where how it ended is told, if it is one of several. */
+  results: Map<string, Closing> | null;
+  /** When the board shown then was read: that one, sent again, says nothing new. */
+  readAt: string | undefined;
 }
 
 /**
@@ -43,12 +57,16 @@ function pathOf(key: string, what: Action | "decisions"): string {
  */
 function outcomeOf(answer: Answer): Outcome {
   const { lost, odd } = texts.results;
-  if (!answer.reached) return { ok: false, text: lost, reason: null };
+  if (!answer.reached) {
+    return { ok: false, known: false, text: lost, reason: null };
+  }
+
   const { ok, message, error, reason } = answer.data;
   const text = [message, error].find((one) => typeof one === "string");
 
   return {
     ok: ok === true,
+    known: true,
     text: text ?? odd,
     reason: typeof reason === "string" ? reason : null,
   };
@@ -79,8 +97,25 @@ export class Deeds {
   /** The closing that goes on, also with its sheet closed. */
   #closings: Closings | null = null;
 
-  constructor(page: Page) {
+  /** What the button that closes would close, and since when it can be pressed. */
+  #ready: { keys: string[]; at: number } | null = null;
+
+  /** The closings without an answer, by the key of the topic. */
+  readonly #doubts = new Map<string, Doubt>();
+
+  /** Looks for the panel. */
+  readonly #look: () => void;
+
+  /**
+   * Takes the page whose buttons these are.
+   * @param page - It.
+   * @param look - Looks for the panel, once it did not answer.
+   */
+  constructor(page: Page, look: () => void) {
     this.#page = page;
+    this.#look = look;
+    page.onDraw = () => this.#watch();
+    page.onBoard = () => this.#settle();
   }
 
   /** Reads everything again. */
@@ -98,7 +133,7 @@ export class Deeds {
       if (board.refreshing) page.say(later);
       else page.say(length === 0 ? done : texts.problems.unread(length));
     } else if (answer.reached) page.say(outcomeOf(answer).text);
-    else page.lost(null);
+    else this.#lose();
 
     page.draw();
   }
@@ -184,12 +219,17 @@ export class Deeds {
     );
   }
 
-  /** Closes what the open sheet asks about: one by one, whatever happens with each. */
+  /**
+   * Closes what the open sheet asks about: one by one, also after one that is kept. After one
+   * without an answer no other is tried.
+   */
   async confirm(): Promise<void> {
     const page = this.#page;
     const { sheet } = page;
-    if (sheet?.kind !== "close" || sheet.closings.results !== null) return;
-    const { keys } = sheet.closings;
+    const ready = this.#ready;
+    if (sheet?.kind !== "close" || ready === null) return;
+    if (Date.now() - ready.at < NOTICE_MS) return;
+    const { keys } = ready;
     const [only = ""] = keys;
     if (keys.length === 1) {
       page.close();
@@ -200,25 +240,25 @@ export class Deeds {
     }
 
     const results = new Map<string, Closing>();
-    const closings = { ...sheet.closings, results };
+    const closings = { ...sheet.closings, keys, results };
     this.#closings = closings;
     page.sheet = { kind: "close", closings };
     page.dialog.scrollTop = 0;
+    let isCut = false;
     for (const key of keys) {
-      results.set(key, { state: "closing" });
+      results.set(key, { state: isCut ? "skipped" : "closing" });
+      if (isCut) continue;
       page.draw();
       // oxlint-disable-next-line eslint/no-await-in-loop -- they are closed one by one
-      const { ok, text } = await this.#close(key);
-      results.set(key, { state: ok ? "closed" : "kept", text });
-      page.draw();
+      const { ok, known, text } = await this.#close(key, results);
+      if (known) results.set(key, { state: ok ? "closed" : "kept", text });
+      isCut = !known;
     }
 
     this.#closings = null;
-    const { closed, kept } = countClosings(closings);
-    // NOTE: with the sheet open the list says it, and the notice would cover it.
-    if (page.sheet?.kind !== "close") {
-      page.say(texts.results.summary(closed, kept));
-    }
+    page.draw();
+    const { closed, kept, unknown } = countClosings(closings);
+    this.#tell(texts.results.summary(closed, kept, unknown));
   }
 
   /**
@@ -231,6 +271,7 @@ export class Deeds {
     const slots = page.sheet.slots + by;
     page.sheet = { kind: "settings", slots };
     page.draw();
+    page.tell(texts.settings.chosen(slots));
     clearTimeout(this.#saving);
     this.#saving = setTimeout(() => void this.save({ slots }), SAVE_MS);
   }
@@ -260,14 +301,77 @@ export class Deeds {
     page.say(text);
   }
 
+  /** Counts since when the button that closes is there; what it closes may change. */
+  #watch(): void {
+    const { sheet } = this.#page;
+    const view = this.#page.view();
+    const keys =
+      sheet?.kind === "close" && view !== null
+        ? confirmableKeys(sheet.closings, view)
+        : [];
+
+    if (keys.length === 0) this.#ready = null;
+    else if (keys.join("\n") !== this.#ready?.keys.join("\n")) {
+      this.#ready = { keys, at: Date.now() };
+    }
+  }
+
+  /** Looks in a new board for how the closings without an answer ended. */
+  #settle(): void {
+    const page = this.#page;
+    const { stillOpen, closedLater } = texts.results;
+    for (const [key, { results, readAt }] of this.#doubts) {
+      if (page.board?.readAt === readAt) continue;
+      const card = page.board?.cards.find((one) => one.key === key);
+      if (card?.steps.closed === true) {
+        this.#doubts.delete(key);
+        page.failures.delete(key);
+        results?.set(key, { state: "closed", text: "" });
+        this.#tell(closedLater(card.title));
+      } else if (card?.steps.closed === false) {
+        // NOTE: the panel may still be closing it, so the next boards are looked at too.
+        page.failures.set(key, stillOpen);
+        results?.set(key, { state: "open" });
+      }
+    }
+  }
+
+  /**
+   * Says how closing went. With its sheet open the list shows it, and the notice would cover
+   * it: then it is only read aloud.
+   * @param text - What.
+   */
+  #tell(text: string): void {
+    const page = this.#page;
+    if (page.sheet?.kind === "close") page.tell(text);
+    else page.say(text);
+  }
+
+  /** The panel did not answer. */
+  #lose(): void {
+    this.#page.lost(null);
+    this.#look();
+  }
+
   /**
    * Closes a topic.
    * @param key - Its key.
+   * @param results - Where how it ended is told, if it is one of several.
    * @returns How it ended.
    */
-  async #close(key: string): Promise<Outcome> {
+  async #close(
+    key: string,
+    results: Map<string, Closing> | null = null,
+  ): Promise<Outcome> {
     const page = this.#page;
+    this.#doubts.delete(key);
     const outcome = await this.#act("close", key);
+    if (!outcome.known) {
+      outcome.text = texts.results.unknownClose;
+      this.#doubts.set(key, { results, readAt: page.board?.readAt });
+      results?.set(key, { state: "unknown" });
+    }
+
     if (outcome.ok) {
       page.tear(key);
       page.settled.set(key, { action: "close", at: Date.now() });
@@ -291,7 +395,7 @@ export class Deeds {
     page.draw();
     const answer = await act(pathOf(key, action));
     page.busy.delete(key);
-    if (!answer.reached) page.lost(null);
+    if (!answer.reached) this.#lose();
 
     return outcomeOf(answer);
   }

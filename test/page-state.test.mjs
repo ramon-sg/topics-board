@@ -190,6 +190,23 @@ test("closing several counts each result", () => {
       ["c", { state: "closing" }],
     ]),
   };
-  assert.deepEqual(countClosings(closings), { closed: 1, kept: 1, left: 1 });
+  assert.deepEqual(countClosings(closings), {
+    closed: 1,
+    kept: 1,
+    unknown: 0,
+    left: 1,
+  });
+  const [a, b, c] = closings.keys;
+  const cut = new Map([
+    [a, { state: "unknown" }],
+    [b, { state: "skipped" }],
+    [c, { state: "open" }],
+  ]);
+  assert.deepEqual(countClosings({ ...closings, results: cut }), {
+    closed: 0,
+    kept: 2,
+    unknown: 1,
+    left: 0,
+  });
   assert.equal(countClosings({ ...closings, results: null }).left, 3);
 });

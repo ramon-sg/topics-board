@@ -39,7 +39,7 @@ await Promise.all([
     bundle: true,
     minify: true,
     format: "iife",
-    target: "safari17.4",
+    target: "safari16.4",
   }),
   build({
     absWorkingDir: ROOT,

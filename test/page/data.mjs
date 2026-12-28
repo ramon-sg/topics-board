@@ -200,6 +200,11 @@ function usual(now) {
       repo: KITCHEN,
       summary: "la cocina ve cuánto falta de cada pan.",
     }),
+    topic("pedir-harina", "Avisar cuando queda poca harina", "with-issue", {
+      group: "cocina",
+      repo: KITCHEN,
+      summary: "antes de quedarse sin harina, la cocina recibe un aviso.",
+    }),
     topic("comprar-horno", "Elegir el horno nuevo", "with-issue", {
       group: "cocina",
       repo: KITCHEN,

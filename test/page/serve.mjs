@@ -33,6 +33,7 @@ if (scene === undefined || !Number.isInteger(port) || port === REAL_PORT) {
 
 const ACTION_MS = 1500;
 const APPEARS_MS = 4000;
+const BEAT_MS = 25_000;
 const files = readFiles();
 const { repos, sessions } = scene(Date.now());
 const topics = repos.flatMap((data) => data.topics ?? []);
@@ -258,6 +259,10 @@ const server = createServer(async (request, response) => {
 
   response.end(JSON.stringify(data));
 });
+
+setInterval(() => {
+  for (const client of clients) client.write("event: beat\ndata: {}\n\n");
+}, BEAT_MS);
 
 server.listen(port, "127.0.0.1", () => {
   console.warn(`http://127.0.0.1:${server.address().port}`);

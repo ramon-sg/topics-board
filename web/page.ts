@@ -32,7 +32,7 @@ import {
   type View,
 } from "./state.js";
 import { texts } from "./texts.js";
-import { placeToast, say } from "./toast.js";
+import { placeToast, say, tell } from "./toast.js";
 
 /** Where the chosen group is kept. */
 const GROUP_KEY = "topics-board.group";
@@ -107,6 +107,12 @@ export class Page {
 
   readonly dialog = part("sheet") as HTMLDialogElement;
 
+  /** What is done each time the page is drawn. */
+  onDraw: () => void = () => {};
+
+  /** What is done with each new board, before it is drawn. */
+  onBoard: () => void = () => {};
+
   readonly #toast = part("toast");
 
   /** The tickets that are tearing off. */
@@ -166,6 +172,7 @@ export class Page {
     }
 
     this.board = board;
+    this.onBoard();
     this.draw();
   }
 
@@ -175,6 +182,7 @@ export class Page {
     if (this.trouble === null) return;
     this.trouble = null;
     this.draw();
+    this.tell(texts.offline.back);
   }
 
   /**
@@ -182,8 +190,10 @@ export class Page {
    * @param reason - Why, if it said it.
    */
   lost(reason: string | null): void {
+    const isNews = this.trouble === null || this.trouble.reason !== reason;
     this.trouble = { reason };
     this.draw();
+    if (isNews) this.tell(reason ?? texts.offline.title);
   }
 
   /** Shows the state. Only what is different changes. */
@@ -226,6 +236,8 @@ export class Page {
     if (this.sheet !== null) {
       patch(part("sheet-body"), renderSheet(this.sheet, view));
     }
+
+    this.onDraw();
   }
 
   /**
@@ -273,12 +285,21 @@ export class Page {
   }
 
   /**
-   * Says something for a moment.
+   * Says something for a moment, also aloud.
    * @param text - What.
    */
   say(text: string): void {
     placeToast(this.dialog, this.#toast);
     say(this.#toast, text);
+    this.tell(text);
+  }
+
+  /**
+   * Says something only aloud: it is already on the page.
+   * @param text - What.
+   */
+  tell(text: string): void {
+    tell(() => part(this.dialog.open ? "told-sheet" : "told"), text);
   }
 
   /**

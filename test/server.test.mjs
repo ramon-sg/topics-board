@@ -337,7 +337,7 @@ test("what fails inside is not told outside", async (context) => {
 
 test("events come when something changes, and only while someone looks it reads", async (context) => {
   const p = await panel(context, {
-    eventTimes: { fullMs: 60, localMs: 20, commentMs: 30 },
+    eventTimes: { fullMs: 60, localMs: 20, beatMs: 30 },
     readerTimes: { waitMs: 3000, reuseMs: 0 },
   });
   await sleep(150);
@@ -346,7 +346,7 @@ test("events come when something changes, and only while someone looks it reads"
   const page = p.watch();
   await until(() => p.known.reads >= 4);
   assert.match(page.text, /content-type: text\/event-stream/i);
-  assert.match(page.text, /^:$/mu);
+  assert.match(page.text, /^event: beat\ndata: \{\}\n\n/mu);
   assert.equal(boards(page.text).length, 1);
 
   const reads = p.known.reads;
@@ -374,7 +374,7 @@ test("events come when something changes, and only while someone looks it reads"
 
 test("a page that looks sees a session that waits without asking GitHub", async (context) => {
   const p = await panel(context, {
-    eventTimes: { fullMs: 60_000, localMs: 20, commentMs: 60_000 },
+    eventTimes: { fullMs: 60_000, localMs: 20, beatMs: 60_000 },
   });
   const page = p.watch();
   await until(() => boards(page.text).length === 1);
@@ -437,7 +437,7 @@ test("a PR that changes is told, but not the time that goes by", async (context)
         prs: [pr({ updatedAt: "2020-01-10T10:00:00Z" })],
       }),
     ],
-    eventTimes: { fullMs: 30, localMs: 1000, commentMs: 60_000 },
+    eventTimes: { fullMs: 30, localMs: 1000, beatMs: 60_000 },
     readerTimes: { waitMs: 3000, reuseMs: 0 },
   });
   const page = p.watch();
@@ -456,7 +456,7 @@ test("a PR that changes is told, but not the time that goes by", async (context)
 test("a page that leaves while Tailscale is asked does not count as looking", async (context) => {
   const p = await panel(context, {
     tailscaleSeconds: 0.5,
-    eventTimes: { fullMs: 20, localMs: 20, commentMs: 20 },
+    eventTimes: { fullMs: 20, localMs: 20, beatMs: 20 },
     readerTimes: { waitMs: 3000, reuseMs: 0 },
   });
   const pages = Array.from({ length: 20 }, () =>

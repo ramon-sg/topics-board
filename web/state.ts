@@ -45,7 +45,14 @@ export interface Preview {
 
 /** How the closing of one topic goes. */
 export type Closing =
-  { state: "waiting" | "closing" } | { state: "closed" | "kept"; text: string };
+  | {
+      /**
+       * `unknown` is that the answer never came, `open` that the board told later that it was
+       * not closed, and `skipped` that it was not tried after one of those.
+       */
+      state: "closing" | "unknown" | "open" | "skipped";
+    }
+  | { state: "closed" | "kept"; text: string };
 
 /** Several topics being closed, or one that is asked about. */
 export interface Closings {
@@ -198,6 +205,41 @@ export function closableKeys(
   return cardsOf(view)
     .filter(({ key, reason }) => reason === "to-close" && !view.busy.has(key))
     .map(({ key }) => key);
+}
+
+/**
+ * Which of the topics that are asked about can still be closed.
+ * @param closings - Them.
+ * @param view - What the page shows.
+ * @returns Their keys, without those that left the board or that something else closed.
+ */
+export function stillToClose(
+  closings: Pick<Closings, "keys">,
+  view: Pick<View, "board" | "busy">,
+): string[] {
+  const closable = new Set(closableKeys({ ...view, group: null }));
+
+  return closings.keys.filter((key) => closable.has(key));
+}
+
+/**
+ * What the button that closes would close now.
+ * @param closings - What is asked about.
+ * @param view - What the page shows.
+ * @returns Their keys; none while it cannot be used.
+ */
+export function confirmableKeys(
+  closings: Closings,
+  view: Pick<View, "board" | "busy" | "offline">,
+): string[] {
+  const { previews, results } = closings;
+  if (results !== null || view.offline) return [];
+  const keys = stillToClose(closings, view);
+  const isLooking = keys.some(
+    (key) => (previews.get(key)?.state ?? "loading") === "loading",
+  );
+
+  return isLooking ? [] : keys;
 }
 
 /**
@@ -365,7 +407,10 @@ export function isNewer(
 /** What the summary of closing several topics needs. */
 export interface ClosingCount {
   closed: number;
+  /** How many were surely not closed, tried or not. */
   kept: number;
+  /** Of how many it is not known. */
+  unknown: number;
   /** How many are left to try. */
   left: number;
 }
@@ -376,9 +421,24 @@ export interface ClosingCount {
  * @returns The counts.
  */
 export function countClosings(closings: Closings): ClosingCount {
-  const all = [...(closings.results?.values() ?? [])];
-  const closed = all.filter(({ state }) => state === "closed").length;
-  const kept = all.filter(({ state }) => state === "kept").length;
+  const all = [...(closings.results?.values() ?? [])].map(({ state }) => state);
 
-  return { closed, kept, left: closings.keys.length - closed - kept };
+  /**
+   * Counts the topics that are in some states.
+   * @param states - Which ones.
+   * @returns How many there are.
+   */
+  const count = (...states: Array<Closing["state"]>): number =>
+    all.filter((state) => states.includes(state)).length;
+
+  const closed = count("closed");
+  const kept = count("kept", "open", "skipped");
+  const unknown = count("unknown");
+
+  return {
+    closed,
+    kept,
+    unknown,
+    left: closings.keys.length - closed - kept - unknown,
+  };
 }

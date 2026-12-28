@@ -47,7 +47,82 @@ export function focusHeading(element: Element | null): void {
 }
 
 /**
- * Changes what an element shows.
+ * Whether a piece of the page can turn into another. A control never turns into a different
+ * one: the focus would go on in something else.
+ * @param old - What is on the page.
+ * @param next - What has to be.
+ * @returns True if so.
+ */
+function canTurn(old: Node, next: Node): boolean {
+  if (old.nodeName !== next.nodeName) return false;
+  if (!(old instanceof Element && next instanceof Element)) return true;
+
+  return old.id === next.id && nameOf(old) === nameOf(next);
+}
+
+/**
+ * Makes a piece of the page like another, touching only what is different.
+ * @param old - What is on the page.
+ * @param next - What has to be.
+ */
+function turn(old: Node, next: Node): void {
+  if (old.isEqualNode(next)) return;
+  if (!(old instanceof Element && next instanceof Element)) {
+    old.nodeValue = next.nodeValue;
+
+    return;
+  }
+
+  for (const name of old.getAttributeNames()) {
+    if (!next.hasAttribute(name)) old.removeAttribute(name);
+  }
+
+  for (const { name, value } of next.attributes) {
+    if (old.getAttribute(name) !== value) old.setAttribute(name, value);
+  }
+
+  turnChildren(old, next);
+}
+
+/**
+ * Makes what an element has like what another has. What is the same at the start and at the end
+ * is not touched, so something new in the middle moves nothing.
+ * @param element - It.
+ * @param next - The other.
+ */
+function turnChildren(element: Element, next: ParentNode & Node): void {
+  const before = [...element.childNodes];
+  const after = [...next.childNodes];
+  const shortest = Math.min(before.length, after.length);
+
+  /**
+   * Whether both have the same in a place.
+   * @param index - Which; negative from the end.
+   * @returns True if so.
+   */
+  const isSame = (index: number): boolean =>
+    before.at(index)?.isEqualNode(after.at(index) ?? null) === true;
+
+  let start = 0;
+  while (start < shortest && isSame(start)) start += 1;
+  let end = 0;
+  while (end < shortest - start && isSame(-1 - end)) end += 1;
+  const olds = before.slice(start, before.length - end);
+  const news = after.slice(start, after.length - end);
+  const place = before[before.length - end] ?? null;
+  for (const [index, node] of news.entries()) {
+    const old = olds[index];
+    if (old === undefined) element.insertBefore(node, place);
+    else if (canTurn(old, node)) turn(old, node);
+    else element.replaceChild(node, old);
+  }
+
+  for (const old of olds.slice(news.length)) old.remove();
+}
+
+/**
+ * Changes what an element shows, touching only what is different: what was selected and the
+ * focus stay.
  * @param element - It.
  * @param content - What it has to show.
  * @returns Whether it was something else.
@@ -58,13 +133,14 @@ export function patch(element: Element, content: Html): boolean {
   const { activeElement } = document;
   const isInside = activeElement !== null && element.contains(activeElement);
   const name = isInside ? nameOf(activeElement) : null;
-  element.innerHTML = content.text;
+  const template = document.createElement("template");
+  template.innerHTML = content.text;
+  turnChildren(element, template.content);
   shown.set(element, content.text);
-  if (name !== null) {
-    const again = controlOf(element, name);
-    if (again === undefined) focusHeading(element);
-    else again.focus({ preventScroll: true });
-  } else if (isInside) focusHeading(element);
+  if (!isInside || element.contains(document.activeElement)) return true;
+  const again = name === null ? undefined : controlOf(element, name);
+  if (again === undefined) focusHeading(element);
+  else again.focus({ preventScroll: true });
 
   return true;
 }

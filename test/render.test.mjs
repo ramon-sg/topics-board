@@ -387,35 +387,117 @@ test("a topic that left the board says so in its sheet", () => {
   assert.match(topicSheet(view, null), /Este tema ya no está en el panel/u);
 });
 
-test("closing says which files go, when it cannot know, and waits until it knows", () => {
-  const view = viewOf(boardOf([ready()]));
-  const ask = (preview) =>
-    flat(
-      renderSheet(
-        {
-          kind: "close",
-          closings: {
-            keys: [KEY],
-            titles: new Map([[KEY, "La lista"]]),
-            previews: new Map([[KEY, preview]]),
-            results: null,
-          },
+const closeSheet = (view, more = {}) =>
+  flat(
+    renderSheet(
+      {
+        kind: "close",
+        closings: {
+          keys: [KEY],
+          titles: new Map([[KEY, "La lista"]]),
+          previews: new Map(
+            (more.keys ?? [KEY]).map((key) => [
+              key,
+              { state: "ready", value: { ignored: [], more: 0 } },
+            ]),
+          ),
+          results: null,
+          ...more,
         },
-        view,
-      ),
-    );
+      },
+      view,
+    ),
+  );
+
+const toClose = (...ids) => {
+  const board = boardOf(ids.map((id) => topic(id, "in-progress")));
+  return {
+    ...board,
+    cards: board.cards.map((one) => ({
+      ...one,
+      section: "yours",
+      reason: "to-close",
+    })),
+  };
+};
+
+test("closing says which files go, when it cannot know, and waits until it knows", () => {
+  const view = viewOf(toClose("list"));
+  const ask = (preview) =>
+    closeSheet(view, { previews: new Map([[KEY, preview]]) });
 
   const known = ask({ state: "ready", value: { ignored: [".env"], more: 3 } });
   assert.match(known, /<code>\.env<\/code>/u);
   assert.match(known, /y 3 más/u);
+  assert.match(known, />Sí, cerrar</u);
   assert.doesNotMatch(known, /aria-disabled/u);
   assert.match(
     ask({ state: "loading" }),
-    /aria-disabled="true"[^>]*>Cerrar tema/u,
+    /aria-disabled="true"[^>]*>Sí, cerrar</u,
   );
   const failed = ask({ state: "failed", text: "Git no contestó." });
   assert.match(failed, /No se puede saber qué archivos.*Git no contestó\./su);
   assert.doesNotMatch(failed, /No se encontraron archivos/u);
+});
+
+test("a topic that can no longer be closed says so, and alone it closes nothing", () => {
+  const gone = closeSheet(viewOf(boardOf([])));
+  assert.match(gone, /Este tema ya no está en el panel/u);
+  assert.match(gone, /aria-disabled="true"[^>]*>Sí, cerrar</u);
+
+  const other = closeSheet(viewOf(boardOf([ready()])));
+  assert.match(other, /Este tema ya no está por cerrar/u);
+  assert.match(other, /aria-disabled="true"[^>]*>Sí, cerrar</u);
+
+  const keys = [KEY, "acme/widgets:cart", "acme/widgets:pay"];
+  const all = closeSheet(viewOf(toClose("list", "cart", "pay")), { keys });
+  assert.match(all, />Sí, cerrar los 3</u);
+  const some = closeSheet(viewOf(toClose("cart", "pay")), { keys });
+  assert.match(some, /Este tema ya no está en el panel/u);
+  assert.match(some, />Sí, cerrar los 2</u);
+  assert.doesNotMatch(some, /aria-disabled/u);
+});
+
+test("how each closing went is told apart, also when it is not known", () => {
+  for (const [result, said] of [
+    [{ state: "closed", text: "" }, /Cerrado/u],
+    [
+      { state: "kept", text: "Tiene cambios." },
+      /No se cerró.*Tiene cambios\./su,
+    ],
+    [{ state: "unknown" }, /No se sabe si se cerró/u],
+    [{ state: "open" }, /Sigue abierto/u],
+    [{ state: "skipped" }, /No se intentó/u],
+  ]) {
+    const text = closeSheet(viewOf(toClose("list")), {
+      results: new Map([[KEY, result]]),
+    });
+    assert.match(text, said);
+    assert.match(text, />Listo</u);
+  }
+});
+
+test("a topic with an issue that nobody works on says it and can be started", () => {
+  const view = viewOf(boardOf([topic("list", "with-issue")]));
+  const text = column(view, "next");
+  assert.match(text, /Tiene issue y nadie lo está trabajando/u);
+  assert.match(text, /Issue #7/u);
+  assert.match(text, /data-do="start"[^>]*>Empezar</u);
+  assert.match(flat(renderList(view)), /Issue #7.*Libre/su);
+});
+
+test("each button of a topic is described by its title, whose heading holds its button", () => {
+  const view = viewOf(boardOf([topic("list")]));
+  const text = column(view, "next");
+  const [, id] = /<h3 id="([^"\s]+)"><button [^>]*data-do="see"/u.exec(text);
+  assert.match(
+    text,
+    new RegExp(`data-do="start"[^>]*aria-describedby="${id}"`, "u"),
+  );
+  assert.match(
+    topicSheet(view, null),
+    /data-do="start"[^>]*aria-describedby="sheet-title"/u,
+  );
 });
 
 test("closing several leaves the result of each one", () => {

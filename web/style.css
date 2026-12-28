@@ -7,20 +7,46 @@
 
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#2145c4, #0d1846);
-  --deep: light-dark(#1937a3, #091134);
+  --bg: #2145c4;
+  --deep: #1937a3;
   --on: #fff;
-  --on-soft: light-dark(#dbe3ff, #b3c0f2);
-  --paper: light-dark(#fff, #1d2a63);
-  --ink: light-dark(#14193a, #f1f3ff);
-  --soft: light-dark(#535a7c, #b4bde6);
-  --line: light-dark(#d5d9ea, #3a488a);
-  --tomato: light-dark(#d02f1f, #e8483a);
-  --tomato-text: light-dark(#c42a1b, #ff9d92);
+  --on-soft: #dbe3ff;
+  --paper: #fff;
+  --off: #eceef6;
+  --ink: #14193a;
+  --soft: #535a7c;
+  --line: #d5d9ea;
+  --tomato: #d02f1f;
+  --tomato-fill: #d02f1f;
+  --tomato-text: #c42a1b;
+  --good: #1f8a4c;
   --yolk: #ffc83a;
   --on-yolk: #2b1f00;
-  --link: light-dark(#2145c4, #a9bcff);
+  --link: #2145c4;
+  --ring: #14193a;
+  --ring-out: #fff;
+  --side-left: max(16px, env(safe-area-inset-left));
+  --side-right: max(16px, env(safe-area-inset-right));
   --title: Gabarito, system-ui, sans-serif;
+}
+
+/* The function that gives both colors at once needs Safari 17.5. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1846;
+    --deep: #091134;
+    --on-soft: #b3c0f2;
+    --paper: #1d2a63;
+    --off: #2a3875;
+    --ink: #f1f3ff;
+    --soft: #b4bde6;
+    --line: #3a488a;
+    --tomato: #e8483a;
+    --tomato-fill: #cc3527;
+    --tomato-text: #ff9d92;
+    --good: #5fd08d;
+    --link: #a9bcff;
+  }
 }
 
 * {
@@ -102,12 +128,24 @@ code {
 }
 
 :focus-visible {
-  outline: 3px solid var(--yolk);
+  outline: 3px solid var(--ring);
   outline-offset: 2px;
+  box-shadow: 0 0 0 7px var(--ring-out);
 }
 
 h2:focus {
   outline: none;
+  box-shadow: none;
+}
+
+/* What is only read aloud. */
+.told {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 [aria-disabled="true"] {
@@ -117,10 +155,8 @@ h2:focus {
 .wrap {
   max-width: 1240px;
   margin: 0 auto;
-  padding: max(14px, env(safe-area-inset-top))
-    max(16px, env(safe-area-inset-right))
-    calc(96px + env(safe-area-inset-bottom))
-    max(16px, env(safe-area-inset-left));
+  padding: max(14px, env(safe-area-inset-top)) var(--side-right)
+    calc(96px + env(safe-area-inset-bottom)) var(--side-left);
 }
 
 .top {
@@ -376,15 +412,12 @@ h1 {
   border: 0;
   background: none;
   padding: 8px 0;
-}
-
-.open h3 {
   text-decoration: underline transparent;
   text-underline-offset: 3px;
 }
 
 @media (hover: hover) {
-  .open:hover h3 {
+  .open:hover {
     text-decoration-color: currentColor;
   }
 }
@@ -419,7 +452,7 @@ h1 {
 }
 
 .st.good {
-  --dot: light-dark(#1f8a4c, #5fd08d);
+  --dot: var(--good);
 }
 
 .sum {
@@ -558,8 +591,8 @@ h1 {
 }
 
 .b.main {
-  background: var(--tomato);
-  border-color: var(--tomato);
+  background: var(--tomato-fill);
+  border-color: var(--tomato-fill);
   color: #fff;
 }
 
@@ -590,7 +623,7 @@ h1 {
 }
 
 .b[aria-disabled="true"] {
-  background: light-dark(#eceef6, #2a3875);
+  background: var(--off);
   border-color: transparent;
   color: var(--soft);
 }
@@ -621,7 +654,7 @@ h1 {
 
 .row:focus-visible {
   outline-offset: -3px;
-  outline-color: var(--link);
+  box-shadow: inset 0 0 0 5px var(--ring-out);
 }
 
 .row b {
@@ -776,6 +809,7 @@ nav [aria-current="page"] b {
 
 nav :focus-visible {
   outline-offset: -3px;
+  box-shadow: inset 0 0 0 5px var(--ring-out);
 }
 
 /* Sheets */
@@ -795,6 +829,7 @@ dialog {
 
 dialog:focus-visible {
   outline-offset: -3px;
+  box-shadow: inset 0 0 0 5px var(--ring-out);
 }
 
 dialog::backdrop {
@@ -813,13 +848,10 @@ dialog[open] {
 }
 
 .sh {
-  padding: 18px 16px calc(20px + env(safe-area-inset-bottom));
+  padding: 18px var(--side-right) calc(20px + env(safe-area-inset-bottom))
+    var(--side-left);
   display: grid;
   gap: 16px;
-}
-
-.sh :focus-visible {
-  outline-color: var(--link);
 }
 
 .sh > header {
@@ -959,8 +991,10 @@ dialog[open] {
 .acts.stay {
   position: sticky;
   bottom: 0;
-  margin: 0 -16px calc(-20px - env(safe-area-inset-bottom));
-  padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+  margin: 0 calc(-1 * var(--side-right))
+    calc(-20px - env(safe-area-inset-bottom)) calc(-1 * var(--side-left));
+  padding: 12px var(--side-right) calc(16px + env(safe-area-inset-bottom))
+    var(--side-left);
   background: var(--paper);
   border-top: 1px solid var(--line);
 }
@@ -1015,6 +1049,7 @@ dialog[open] {
 
 .step button:focus-visible {
   outline-offset: -3px;
+  box-shadow: inset 0 0 0 5px var(--ring-out);
 }
 
 .step button[aria-disabled="true"],
@@ -1022,7 +1057,7 @@ dialog[open] {
   opacity: 0.4;
 }
 
-.step output {
+.step b {
   display: grid;
   place-items: center;
   font: 700 28px var(--title);
@@ -1100,7 +1135,8 @@ dialog[open] {
 #toast {
   position: fixed;
   z-index: 3;
-  inset: auto 16px calc(84px + env(safe-area-inset-bottom));
+  inset: auto var(--side-right) calc(84px + env(safe-area-inset-bottom))
+    var(--side-left);
   max-width: 440px;
   margin: auto;
   border-radius: 10px;
@@ -1140,7 +1176,10 @@ dialog[open] {
   }
 
   .wrap {
-    padding: 22px 32px 48px;
+    padding: max(22px, env(safe-area-inset-top))
+      max(32px, env(safe-area-inset-right))
+      calc(48px + env(safe-area-inset-bottom))
+      max(32px, env(safe-area-inset-left));
   }
 
   #groups {
@@ -1198,16 +1237,13 @@ dialog[open] {
   .sh {
     min-height: 100%;
     align-content: start;
-    padding: 26px;
-  }
-
-  .acts.stay {
-    margin: 0 -26px -26px;
-    padding: 14px 26px 22px;
+    --side-left: 26px;
+    --side-right: max(26px, env(safe-area-inset-right));
+    padding-top: max(26px, env(safe-area-inset-top));
   }
 
   #toast {
-    bottom: 28px;
+    bottom: calc(28px + env(safe-area-inset-bottom));
   }
 }
 

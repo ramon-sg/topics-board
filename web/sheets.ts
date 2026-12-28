@@ -4,9 +4,11 @@ import type { Decision, Decisions } from "../src/decisions.js";
 import { html, link, withCode, type Html, type Value } from "./html.js";
 import { renderGroupCard, revisitText } from "./render.js";
 import {
+  confirmableKeys,
   countClosings,
   splitDecisions,
   splitGroups,
+  stillToClose,
   type Closing,
   type Closings,
   type Load,
@@ -192,7 +194,7 @@ function renderTopic(
     ...prs.map(({ url, number }) => link(url, texts.steps.pr(number))),
   ].filter((one) => one !== null);
 
-  const actions = renderActions(card, view);
+  const actions = renderActions(card, view, "sheet-title");
 
   return sheet(
     card.title,
@@ -260,6 +262,13 @@ function renderClosing(closing: Closing | undefined): Html {
     case "kept":
       return html`<p class="st hot">${said.kept}</p>
         <p class="wait">${closing.text}</p>`;
+    case "unknown":
+      return html`<p class="st warm">${said.lost}</p>
+        <p class="wait">${said.lostHelp}</p>`;
+    case "open":
+      return html`<p class="st hot">${said.open}</p>`;
+    case "skipped":
+      return html`<p class="st quiet">${said.skipped}</p>`;
     default:
       return html`<p class="st quiet">${said.waiting}</p>`;
   }
@@ -273,8 +282,7 @@ function renderClosing(closing: Closing | undefined): Html {
  */
 function renderCloseSheet(closings: Closings, view: View): Html {
   const { keys, titles, previews, results } = closings;
-  const { sheet: common, close: said, actions } = texts;
-  const { length } = keys;
+  const { sheet: common, close: said } = texts;
 
   /**
    * The list of topics.
@@ -282,7 +290,7 @@ function renderCloseSheet(closings: Closings, view: View): Html {
    * @returns It.
    */
   const list = (detail: (key: string) => Html): Html =>
-    html`<ul class="closing" aria-live="polite">
+    html`<ul class="closing">
       ${keys.map((key) => html`<li><b>${titles.get(key) ?? key}</b>${detail(key)}</li>`)}
     </ul>`;
 
@@ -299,16 +307,25 @@ function renderCloseSheet(closings: Closings, view: View): Html {
     );
   }
 
-  const isLooking = keys.some(
-    (key) => (previews.get(key)?.state ?? "loading") === "loading",
-  );
+  const left = new Set(stillToClose(closings, view));
+  const known = new Set(view.board.cards.map(({ key }) => key));
+
+  /**
+   * What is said of a topic that can no longer be closed.
+   * @param key - Its key.
+   * @returns It.
+   */
+  const renderGone = (key: string): Html =>
+    html`<p class="fail">${known.has(key) ? said.notNow : common.gone}</p>`;
 
   return sheet(
-    said.title(length),
-    list((key) => renderPreview(previews.get(key))),
+    said.title(keys.length),
+    list((key) =>
+      left.has(key) ? renderPreview(previews.get(key)) : renderGone(key),
+    ),
     html`<p>${said.explain}</p>`,
     html`<div class="acts stay">
-      ${button(length === 1 ? actions.close : actions.closeMany(length), { does: "confirm-close", style: "warm", disabled: view.offline || isLooking })}${button(common.back, { does: "close-sheet", on: "back" })}
+      ${button(said.confirm(left.size), { does: "confirm-close", style: "warm", disabled: confirmableKeys(closings, view).length === 0 })}${button(common.back, { does: "close-sheet", on: "back" })}
     </div>`,
   );
 }
@@ -433,9 +450,7 @@ function renderSettings(slots: number, view: View): Html {
     said.title,
     html`<div class="fld">
       <h3>${said.slots}</h3>
-      <div class="step">
-        ${stepper(-1)}<output aria-live="polite">${slots}</output>${stepper(1)}
-      </div>
+      <div class="step">${stepper(-1)}<b>${slots}</b>${stepper(1)}</div>
       <p>${said.slotsHelp}</p>
     </div>`,
     renderPhone(board.link),

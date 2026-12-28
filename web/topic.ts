@@ -23,6 +23,17 @@ interface ButtonOptions {
   on?: string;
   style?: string;
   disabled?: boolean;
+  /** The id of what says which topic it is for. */
+  about?: string;
+}
+
+/**
+ * The id of the title of a ticket.
+ * @param key - The key of its topic.
+ * @returns It.
+ */
+function titleIdOf(key: string): string {
+  return `about-${key}`;
 }
 
 /**
@@ -54,7 +65,7 @@ export function shortRepo(repo: string): string {
  * @example button("Empezar", { does: "start", on: card.key })
  */
 export function button(label: string, options: ButtonOptions): Html {
-  const { does, on = "", style = "", disabled = false } = options;
+  const { does, on = "", style = "", disabled = false, about } = options;
 
   return html`<button
     type="button"
@@ -62,6 +73,7 @@ export function button(label: string, options: ButtonOptions): Html {
     data-do="${does}"
     data-on="${on}"
     ${disabled && html` aria-disabled="true"`}
+    ${about !== undefined && html` aria-describedby="${about}"`}
   >
     ${label}
   </button>`;
@@ -120,6 +132,18 @@ function workingStatus(card: Card, ago: string): Status {
 }
 
 /**
+ * What a topic that can be started says.
+ * @param card - The topic.
+ * @returns It.
+ */
+function nextText(card: Card): string {
+  const { hasSession, untaken, canStart } = texts.status;
+  if (card.session !== null) return hasSession;
+
+  return card.issue === null ? canStart : untaken;
+}
+
+/**
  * How a topic is.
  * @param card - The topic.
  * @param view - What the page shows.
@@ -138,7 +162,7 @@ export function statusOf(
       return workingStatus(card, ago);
     case "next":
       return {
-        text: card.session === null ? status.canStart : status.hasSession,
+        text: nextText(card),
         short: short.free,
         tone: "quiet",
       };
@@ -279,9 +303,15 @@ function styleOf(card: Card, action: Action): string {
  * @param card - The topic.
  * @param view - What the page shows.
  * @param action - What.
+ * @param about - The id of its title.
  * @returns It, waiting if it is being done or there is no connection.
  */
-function actionButton(card: Card, view: View, action: Action): Html {
+function actionButton(
+  card: Card,
+  view: View,
+  action: Action,
+  about: string,
+): Html {
   const { actions } = texts;
   const { slots } = view.board;
   const isGoing = view.busy.get(card.key) === action;
@@ -300,6 +330,7 @@ function actionButton(card: Card, view: View, action: Action): Html {
     on: card.key,
     style: styleOf(card, action),
     disabled: view.offline || isFull || view.busy.has(card.key),
+    about,
   });
 }
 
@@ -307,9 +338,10 @@ function actionButton(card: Card, view: View, action: Action): Html {
  * How to go on with the session of a topic.
  * @param card - The topic.
  * @param view - What the page shows.
+ * @param about - The id of its title.
  * @returns A link to it, where it is, or a button to open it again; null if none can be.
  */
-function sessionAction(card: Card, view: View): Html | null {
+function sessionAction(card: Card, view: View, about: string): Html | null {
   const { actions } = texts;
   const { session, section } = card;
   if (session !== null) {
@@ -318,8 +350,8 @@ function sessionAction(card: Card, view: View): Html | null {
     }
 
     return section === "yours"
-      ? link(session.url, actions.answer, "b main")
-      : link(session.url, actions.openClaude, "b");
+      ? link(session.url, actions.answer, "b main", about)
+      : link(session.url, actions.openClaude, "b", about);
   }
 
   if (card.starting) {
@@ -327,29 +359,34 @@ function sessionAction(card: Card, view: View): Html | null {
       does: "resume",
       on: card.key,
       disabled: true,
+      about,
     });
   }
 
-  return canResume(card) ? actionButton(card, view, "resume") : null;
+  return canResume(card) ? actionButton(card, view, "resume", about) : null;
 }
 
 /**
  * What can be done with a topic.
  * @param card - The topic.
  * @param view - What the page shows.
+ * @param about - The id of its title.
  * @returns Its buttons; none if there is nothing to do.
  */
-export function renderActions(card: Card, view: View): Html[] {
-  if (card.reason === "to-close") return [actionButton(card, view, "close")];
+export function renderActions(card: Card, view: View, about: string): Html[] {
+  if (card.reason === "to-close") {
+    return [actionButton(card, view, "close", about)];
+  }
+
   if (card.section === "next" && card.canStart) {
-    return [actionButton(card, view, "start")];
+    return [actionButton(card, view, "start", about)];
   }
 
   if (card.section === "done") return [];
-  const session = sessionAction(card, view);
+  const session = sessionAction(card, view, about);
   if (session !== null) return [session];
   if (card.needsHuman && card.issue !== null) {
-    return [link(card.issue.url, texts.actions.seeIssue, "b main")];
+    return [link(card.issue.url, texts.actions.seeIssue, "b main", about)];
   }
 
   return [];
@@ -389,15 +426,18 @@ export function renderTicket(card: Card, view: View): Html {
   const { actions, inRepo, unblocks, whenDone } = texts;
   const { key, section, unblocks: count } = card;
   const repos = new Set(view.board.cards.map(({ repo }) => repo));
-  const own = renderActions(card, view);
+  const about = titleIdOf(key);
+  const own = renderActions(card, view, about);
   const hasPr = card.prs.length > 0;
   const more = hasPr ? actions.decisions : actions.details;
   const isDecided = section === "yours" && card.reason !== "to-close";
 
   return html`<div class="in">
-      <button type="button" class="open" data-do="see" data-on="${key}">
-        <h3>${card.title}</h3>
-      </button>
+      <h3 id="${about}">
+        <button type="button" class="open" data-do="see" data-on="${key}">
+          ${card.title}
+        </button>
+      </h3>
       ${renderStatus(card, view)}
       ${card.summary !== "" && html`<p class="sum">${withCode(capitalized(card.summary))}</p>`}
       ${repos.size > 1 && html`<p class="un">${inRepo} <b>${shortRepo(card.repo)}</b></p>`}
@@ -406,6 +446,6 @@ export function renderTicket(card: Card, view: View): Html {
       ${renderFailure(card, view)}
     </div>
     <div class="stub">
-      ${own}${(isDecided || own.length === 0) && button(more, { does: "more", on: key })}
+      ${own}${(isDecided || own.length === 0) && button(more, { does: "more", on: key, about })}
     </div>`;
 }

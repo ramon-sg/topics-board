@@ -1,4 +1,4 @@
-/** @file The short notice at the bottom, which is also read aloud. */
+/** @file What the page says for a moment: a short notice at the bottom, and what is read aloud. */
 import { patch } from "./dom.js";
 import { html } from "./html.js";
 
@@ -6,10 +6,18 @@ import { html } from "./html.js";
 const BASE_MS = 3000;
 const LETTER_MS = 45;
 
-/** How long is waited to write in it, so who listens to the page hears that it changed. */
+/** How long is waited to write what is read aloud, so what comes together is read together. */
 const WRITE_MS = 60;
 
+/** How long it stays, so it is not found later by who goes over the page. */
+const TOLD_MS = 5000;
+
 let timer: ReturnType<typeof setTimeout> | undefined;
+
+let telling: ReturnType<typeof setTimeout> | undefined;
+
+/** What is still to be read aloud. */
+let waiting: string[] = [];
 
 /**
  * Puts the notice where it can be seen: with a sheet open, inside it.
@@ -29,12 +37,26 @@ export function placeToast(sheet: HTMLDialogElement, toast: HTMLElement): void {
  */
 export function say(toast: HTMLElement, text: string): void {
   clearTimeout(timer);
-  patch(toast, html``);
-  timer = setTimeout(() => {
-    patch(toast, html`<p>${text}</p>`);
-    timer = setTimeout(
-      () => patch(toast, html``),
-      BASE_MS + LETTER_MS * text.length,
-    );
+  patch(toast, html`<p>${text}</p>`);
+  timer = setTimeout(
+    () => patch(toast, html``),
+    BASE_MS + LETTER_MS * text.length,
+  );
+}
+
+/**
+ * Reads something aloud, for who listens to the page.
+ * @param place - Gives the element that is being listened to: an open sheet leaves out the
+ *   rest of the page.
+ * @param text - What.
+ */
+export function tell(place: () => HTMLElement, text: string): void {
+  clearTimeout(telling);
+  waiting.push(text);
+  telling = setTimeout(() => {
+    const region = place();
+    patch(region, html`${waiting.map((one) => html`<p>${one}</p>`)}`);
+    waiting = [];
+    telling = setTimeout(() => patch(region, html``), TOLD_MS);
   }, WRITE_MS);
 }

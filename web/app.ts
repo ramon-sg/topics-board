@@ -6,12 +6,13 @@ import { closableKeys, FILTERS, TABS } from "./state.js";
 import { texts } from "./texts.js";
 
 const page = new Page();
-const deeds = new Deeds(page);
 const live = new Live({
   board: (board) => page.show(board),
   found: () => page.found(),
   lost: (reason) => page.lost(reason),
 });
+
+const deeds = new Deeds(page, () => void live.look());
 
 /**
  * Copies the link for the phone. Without `https` the browser may not allow it: then it is
