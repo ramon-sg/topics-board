@@ -1,6 +1,8 @@
 // Tests of the server with real requests: who gets in, limits, headers and what it reads.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { input, pr, topic } from "./fake-mac.mjs";
 import { boards, KEY, open, panel, STATUS, TOPIC, until } from "./panel.mjs";
@@ -113,6 +115,47 @@ for (const scheme of ["http", "https"]) {
     assert.equal((await ask(other)).status, 403);
   });
 }
+
+test("once it is published with https, an Origin with http no longer gets in", async (context) => {
+  const p = await panel(context);
+  const name = `mac-ana.tail1.ts.net:${p.port}`;
+  const serve = (scheme) =>
+    p.setServe({
+      TCP: { [p.port]: { [scheme]: true } },
+      Web: {
+        [name]: {
+          Handlers: { "/": { Proxy: `http://127.0.0.1:${p.port}` } },
+        },
+      },
+    });
+  const ask = async () =>
+    p.raw(
+      "POST /api/refresh",
+      [`Host: ${name}`, ANA, `Origin: http://${name}`, p.json].concat(
+        "Content-Length: 2",
+      ),
+      "{}",
+    );
+  serve("HTTP");
+  assert.equal((await ask()).status, 200);
+
+  serve("HTTPS");
+  const now = Date.now;
+  context.after(() => (Date.now = now));
+  Date.now = () => now() + 11_000;
+  assert.equal((await ask()).status, 403);
+});
+
+test("a panel on any free port keeps no starts in a file", async (context) => {
+  const p = await panel(context, {
+    tools: { open: async () => "cmux" },
+  });
+  await p.get("/api/board");
+  await p.post(`${TOPIC}/start`);
+
+  const file = join(p.env.XDG_CACHE_HOME, "topics-board", "starts", "0.json");
+  assert.equal(existsSync(file), false);
+});
 
 test("a body over 1 KB is refused, said or not", async (context) => {
   const p = await panel(context);

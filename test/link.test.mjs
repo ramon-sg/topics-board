@@ -58,7 +58,7 @@ function setup(context, settings = { port: PORT, other: 1 }) {
   const said = [];
   return {
     ...t,
-    cache: s.programs.env.XDG_CACHE_HOME,
+    cache: join(env.HOME, ".cache"),
     file,
     said: () => said.join("\n"),
     settings: () => JSON.parse(readFileSync(file, "utf8")),
@@ -180,6 +180,20 @@ test("the port it had before is taken away once nothing answers there", async (c
   assert.equal(s.changes().at(-1), `serve --http=${OLD} off`);
   await s.run();
   assert.doesNotMatch(s.said(), new RegExp(`puerto ${OLD}`));
+});
+
+test("what the service wrote down is seen from a terminal with another cache", async (context) => {
+  const s = setup(context, { port: OLD });
+  await s.run();
+  writeFileSync(s.file, JSON.stringify({ port: PORT }));
+
+  const env = {
+    ...s.programs.env,
+    HOME: dirname(s.cache),
+    XDG_CACHE_HOME: join(dirname(s.cache), "other-cache"),
+  };
+  assert.equal(await s.run(false, { programs: { ...s.programs, env } }), 0);
+  assert.deepEqual(s.serve(), web(PORT, to(PORT)));
 });
 
 test("one with https is taken away as such, also with --off", async (context) => {

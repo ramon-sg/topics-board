@@ -115,7 +115,7 @@ Opciones:
   close: {
     done: "Cerrado. Se borró su worktree.",
     onlyTerminal:
-      "Se cerró su terminal. No se encontró un worktree suyo; si queda uno, sigue ahí.",
+      "Se cerró su terminal. No se borró ningún worktree: no se encontró el suyo, o su rama se usa para algo más.",
     dirty:
       "No se tocó su worktree: tiene cambios sin commitear, algo de git a medias, un submódulo u otro repo dentro, o no se pudo revisar entero.",
     nested: (path: string): string =>

@@ -172,7 +172,11 @@ class Router {
         ...options.sources,
       },
       options.readerTimes,
-      new Starting(Date.now, keptStarts(env, options.port)),
+      // NOTE: with 0 the port is another each time, so there is nothing to go on with.
+      new Starting(
+        Date.now,
+        options.port === 0 ? null : keptStarts(env, options.port),
+      ),
     );
 
     this.#events = new Events(this.#reader, options.eventTimes);
@@ -250,6 +254,11 @@ class Router {
     }
 
     const known = await this.#owner.current();
+    // NOTE: `link` in a terminal may have made it `https` since it was last asked.
+    if (this.link.scheme() === "http" && request.headers.origin !== undefined) {
+      await this.link.look(port);
+    }
+
     const scheme = this.link.scheme();
     if (isAllowed(request, { port, ...known, scheme })) return true;
     await Promise.all([this.#owner.look(), this.link.look(port)]);
