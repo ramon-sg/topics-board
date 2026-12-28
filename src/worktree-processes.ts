@@ -32,21 +32,42 @@ export interface CloseTools {
   /** Sends a signal; it may fail if the process is gone. */
   signal?: (pid: number, name: NodeJS.Signals) => void;
   times?: CloseTimes;
+  /**
+   * Told, right before the closing stops with `dirty`, where in the worktree the other repo
+   * that stops it is. A call that joins one under way is not told.
+   */
+  onNested?: (path: string) => void;
 }
 
 /** The tools, whole. */
 export type Tools = Required<CloseTools>;
 
+/** Claude Code as a file: by its name, or in the folder of its versions. */
+const CLAUDE_FILE = /(?:^|\/)claude(?:\.exe)?$|\/claude\/versions\//u;
+
 /**
- * How Claude Code looks in the list of processes: the program itself, by its name or by the
- * folder of its versions, or what node or bun run. One that only names it, as the hooks of a
- * terminal do for each session, is not one.
+ * Claude Code in a command: the program itself, by any path, or what node or bun run. One that
+ * only names it, as the hooks of a terminal do for each session, is not one. `node cli.js` from
+ * its own folder cannot be told from any other program.
  */
-const CLAUDE = [
-  /^(?:\/(?:(?! \/).)*\/)?claude(?:\.exe)?(?: |$)/u,
+const CLAUDE_COMMAND = [
+  /^(?:\/(?:(?! \/).)*\/|(?:[^\s/]+\/)+)?claude(?:\.exe)?(?: |$)/u,
   /^\/(?:(?! \/).)*\/claude\/versions\//u,
-  /^(?:\/(?:(?! \/).)*\/)?(?:node|bun) .*\/(?:claude|claude-code\/\S+)(?: |$)/u,
+  /^(?:\/(?:(?! \/).)*\/|(?:[^\s/]+\/)+)?(?:node|bun) .*\/(?:claude|claude-(?:code|agent-sdk)\/\S+)(?: |$)/u,
 ];
+
+/**
+ * Whether a process is a Claude.
+ * @param files - Its program, as it is named and as it really is.
+ * @param command - What it was run with.
+ * @returns True if any of them says so.
+ */
+function isClaude(files: readonly string[], command: string): boolean {
+  return (
+    files.some((file) => CLAUDE_FILE.test(file)) ||
+    CLAUDE_COMMAND.some((form) => form.test(command))
+  );
+}
 
 /** The apps of the Mac: one opened from the worktree is not part of its work. */
 const APPS = [
@@ -168,11 +189,32 @@ export function sessionsIn(
 }
 
 /**
- * The processes of a worktree that are a Claude, or that may be since their command cannot be
- * read.
+ * Reads what some processes were run with.
+ * @param pids - Which ones.
+ * @param tools - What reads it.
+ * @returns The command of each one; those that cannot be read are not there.
+ */
+async function commandsOf(
+  pids: readonly number[],
+  tools: Tools,
+): Promise<Map<number, string>> {
+  const commands = new Map<number, string>();
+  await Promise.all(
+    pids.map(async (pid) => {
+      const command = await tools.processes.commandOf(pid);
+      if (command !== null) commands.set(pid, command);
+    }),
+  );
+
+  return commands;
+}
+
+/**
+ * The processes of a worktree that are a Claude, or that may be since their command or their
+ * program cannot be read.
  * @param running - What runs in it.
  * @param folder - The worktree.
- * @param tools - What reads commands.
+ * @param tools - What reads them.
  * @returns Their ids.
  * @throws Error if the processes cannot be listed.
  */
@@ -181,25 +223,29 @@ async function claudesIn(
   folder: string,
   tools: Tools,
 ): Promise<number[]> {
-  const read = await Promise.all(
-    running.inside.map(async ({ pid, program }) => ({
-      pid,
-      program,
-      command: await tools.processes.commandOf(pid),
-    })),
-  );
+  const pids = running.inside.map(({ pid }) => pid);
+  const [commands, executables] = await Promise.all([
+    commandsOf(pids, tools),
+    tools.processes.executablesOf(pids),
+  ]);
 
-  const unread = read.filter(({ command }) => command === null);
+  const claudes: number[] = [];
+  const unread: number[] = [];
+  for (const { pid, program } of running.inside) {
+    const command = commands.get(pid);
+    const files = executables.get(pid) ?? [];
+    if (isClaude([program, ...files], command ?? "")) claudes.push(pid);
+    else if (command === undefined || files.length === 0) unread.push(pid);
+  }
+
+  if (unread.length === 0) return claudes;
   // NOTE: most of those have just ended.
-  const now = unread.length > 0 ? await runningIn(folder, tools) : running;
+  const { inside } = await runningIn(folder, tools);
 
-  return read
-    .filter(({ pid, program, command }) =>
-      command === null
-        ? now.inside.some((one) => one.pid === pid)
-        : CLAUDE.some((form) => form.test(program) || form.test(command)),
-    )
-    .map(({ pid }) => pid);
+  return [
+    ...claudes,
+    ...unread.filter((pid) => inside.some((one) => one.pid === pid)),
+  ];
 }
 
 /** What was seen right before a signal. */
@@ -240,23 +286,42 @@ export async function lookAt(
 }
 
 /**
- * Sends a signal.
- * @param pid - To which process.
- * @param name - Which one.
+ * Sends a signal to some processes. It waits for nothing, so what is known of them still holds;
+ * the sessions of the worktree are read again before each one.
+ * @param pids - To which ones, `to`, of all that are there, `left`.
+ * @param pids.to - Those that get it.
+ * @param pids.left - Any of them may have a session.
+ * @param name - The signal.
+ * @param folder - The worktree.
  * @param tools - What sends it.
+ * @returns False if a session got work, and then no more is sent.
  */
-function send(pid: number, name: NodeJS.Signals, tools: Tools): void {
-  try {
-    tools.signal(pid, name);
-  } catch {
-    // NOTE: it ended by itself, or it stays in the list.
+function sendAll(
+  { to, left }: { to: number[]; left: number[] },
+  name: NodeJS.Signals,
+  folder: string,
+  tools: Tools,
+): boolean {
+  for (const pid of to) {
+    const sessions = sessionsIn(folder, left, tools);
+    if (sessions.some(({ status }) => status !== "idle")) return false;
+
+    try {
+      tools.signal(pid, name);
+    } catch {
+      // NOTE: it ended by itself, or it stays in the list.
+    }
   }
+
+  return true;
 }
 
 /**
  * Ends some processes: asks first and, to those that stay, insists. One that comes up
- * meanwhile is asked nothing. The sessions of the worktree are read again before each signal.
- * @param list - Gives those that are still there; it is asked right before each round.
+ * meanwhile, or whose command is no longer the same, gets no signal. The order matters: first
+ * the look that takes long, then the list with its commands, and the sessions of the worktree
+ * right before each signal, with nothing to wait for in between.
+ * @param list - Gives those that are still there.
  * @param folder - The worktree.
  * @param tools - What signals, and how long to wait.
  * @returns `left` if one stays; `working` if a session got work, and then no more is sent.
@@ -269,20 +334,23 @@ export async function endAll(
   tools: Tools,
 ): Promise<"ended" | "left" | "working"> {
   const { times } = tools;
-  let left = await list();
-  const own = new Set(left);
+  const own = await commandsOf(await list(), tools);
   const asked = new Set<number>();
 
   for (const name of ["SIGTERM", "SIGKILL"] as const) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- each round waits for the one before
     if ((await lookAt(folder, asked, tools)).isWorking) return "working";
 
-    for (const pid of left.filter((one) => own.has(one))) {
-      const sessions = sessionsIn(folder, left, tools);
-      if (sessions.some(({ status }) => status !== "idle")) return "working";
-      asked.add(pid);
-      send(pid, name, tools);
-    }
+    // oxlint-disable-next-line eslint/no-await-in-loop -- as fresh as they can be
+    let left = await list();
+    // oxlint-disable-next-line eslint/no-await-in-loop -- as fresh as they can be
+    const commands = await commandsOf(left, tools);
+    const to = left.filter(
+      (pid) => own.has(pid) && own.get(pid) === commands.get(pid),
+    );
+
+    for (const pid of to) asked.add(pid);
+    if (!sendAll({ to, left }, name, folder, tools)) return "working";
 
     const until = Date.now() + times.exitMs;
     while (left.length > 0 && Date.now() < until) {

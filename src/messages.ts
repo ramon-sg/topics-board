@@ -103,6 +103,8 @@ Opciones:
       "Se cerró su terminal. No se encontró un worktree suyo; si queda uno, sigue ahí.",
     dirty:
       "No se tocó su worktree: tiene cambios sin commitear, algo de git a medias, un submódulo u otro repo dentro, o no se pudo revisar entero.",
+    nested: (path: string): string =>
+      `No se tocó su worktree: dentro hay otro repo, en «${path}», y ahí puede haber trabajo que no está en otro lado. Sácalo o bórralo y vuelve a intentar.`,
     unpushed:
       "No se tocó su worktree: tiene commits que no están en GitHub, o no se pudo comprobar.",
     locked: "No se tocó nada: alguien bloqueó su worktree a mano.",

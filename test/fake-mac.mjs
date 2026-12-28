@@ -30,7 +30,10 @@ else if (what === "workspace-group create") {
   save();
   say({ group });
 } else if (what === "workspace create") {
-  if (data.mode === "rejected") { console.error("Error: invalid_params"); process.exit(1); }
+  if (data.mode === "rejected") {
+    console.error(data.says ?? "Error: invalid_params");
+    process.exit(1);
+  }
   data.created = true;
   if (data.mode !== "lost") {
     data.workspaces.push({

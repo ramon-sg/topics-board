@@ -173,6 +173,39 @@ test("one that cmux rejects opens in the default terminal, or says so", async (c
   assert.equal(s.opened().length, 1);
 });
 
+test("only a refusal of cmux that is known opens another terminal", async (context) => {
+  const s = mac(context);
+  const refusals = [
+    "Error: Socket not found at /x/cmux.sock",
+    "Error: Failed to connect to socket at /x/cmux.sock (Connection refused)",
+    "Error: ERROR: Access denied - only processes started inside cmux can connect",
+    "Error: ERROR: Authentication required - send auth <password> first",
+    "Error: Unknown command 'workspace'. Run 'cmux --help' for the full command list.",
+    "Error: workspace create: unknown flag '--focus'",
+    "Error: --focus must be true|false",
+    "Error: invalid_params: Missing or invalid cwd",
+  ];
+  for (const says of refusals) {
+    s.setCmux({ mode: "rejected", says });
+    assert.equal(await open(s), "default", says);
+  }
+  assert.equal(s.opened().length, refusals.length);
+
+  for (const says of [
+    "",
+    "Error: internal_error: could not finish",
+    "Error: Socket closed",
+    "Error: Broken pipe",
+    "Error: Failed to write to socket",
+    "Error: invalid_params: Command timed out",
+    "Error: could not run 'claude: access denied'",
+  ]) {
+    s.setCmux({ mode: "rejected", says });
+    await assert.rejects(open(s), (error) => error.maybeOpened === true, says);
+  }
+  assert.equal(s.opened().length, refusals.length);
+});
+
 test("a name that is not an id opens nothing", async (context) => {
   const s = mac(context);
 
