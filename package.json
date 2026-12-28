@@ -22,9 +22,10 @@
     "url": "git+https://github.com/ramon-sg/topics-board.git"
   },
   "scripts": {
-    "build": "tsc",
-    "bundle": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node20 --outfile=bundle/cli.js && rm -rf bundle/web && cp -R web bundle/web",
-    "test": "tsc && npm run bundle && node --test test/*.test.mjs",
+    "build": "tsc && tsc -p web",
+    "bundle": "node scripts/bundle.mjs",
+    "dev:page": "npm run build && npm run bundle && node test/page/serve.mjs",
+    "test": "npm run build && npm run bundle && node --test test/*.test.mjs",
     "prepublishOnly": "npm test",
     "lint": "oxlint",
     "format": "prettier --write .",

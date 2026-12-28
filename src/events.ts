@@ -13,14 +13,14 @@ export interface EventTimes {
   fullMs: number;
   /** Reading only this computer. */
   localMs: number;
-  /** Writing something, so nobody in the middle closes the connection. */
-  commentMs: number;
+  /** Telling the pages that the connection is alive. */
+  beatMs: number;
 }
 
 const TIMES: EventTimes = {
   fullMs: 60_000,
   localMs: 5000,
-  commentMs: 25_000,
+  beatMs: 25_000,
 };
 
 /** The most pages at once. */
@@ -31,6 +31,9 @@ const MAX_WAITING_BYTES = 4_000_000;
 
 /** What tells a page how long to wait before it comes back, in milliseconds. */
 const RETRY = "retry: 3000\n\n";
+
+/** What tells a page that its connection is alive, and keeps it open on the way. */
+const BEAT = "event: beat\ndata: {}\n\n";
 
 /**
  * Writes the state as a notice.
@@ -115,11 +118,11 @@ export class Events {
 
   /** Reads by itself from now on. */
   #start(): void {
-    const { fullMs, localMs, commentMs } = this.#times;
+    const { fullMs, localMs, beatMs } = this.#times;
     this.#timers = [
       setInterval(() => this.#reader.readSoon(), fullMs),
       setInterval(() => this.#reader.readLocalSoon(), localMs),
-      setInterval(() => this.#write(":\n\n"), commentMs),
+      setInterval(() => this.#write(BEAT), beatMs),
     ];
   }
 

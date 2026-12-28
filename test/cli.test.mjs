@@ -63,8 +63,16 @@ test("the package has the bundle and no runtime dependencies", () => {
     "LICENSE",
     "README.md",
     "bundle/cli.js",
-    "bundle/web/app.css",
+    "bundle/web/app.js",
+    "bundle/web/gabarito-OFL.txt",
+    "bundle/web/gabarito.woff2",
+    "bundle/web/icon-180.png",
+    "bundle/web/icon-192.png",
+    "bundle/web/icon-512.png",
+    "bundle/web/icon.svg",
     "bundle/web/index.html",
+    "bundle/web/manifest.webmanifest",
+    "bundle/web/style.css",
     "package.json",
   ]);
   assert.equal(own.dependencies, undefined);

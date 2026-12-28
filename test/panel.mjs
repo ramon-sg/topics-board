@@ -153,4 +153,6 @@ export async function panel(context, options = {}) {
 
 /** The states in what came of `/api/events`. */
 export const boards = (text) =>
-  [...text.matchAll(/^data: (.*)$/gmu)].map(([, data]) => JSON.parse(data));
+  [...text.matchAll(/^event: board\ndata: (.*)$/gmu)].map(([, data]) =>
+    JSON.parse(data),
+  );
