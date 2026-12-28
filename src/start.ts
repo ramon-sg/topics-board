@@ -4,7 +4,7 @@
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { buildBoard, type Board, type Card } from "./board.js";
+import { buildBoard, isUntaken, type Board, type Card } from "./board.js";
 import type { TerminalJob } from "./cmux.js";
 import type { Config } from "./config.js";
 import { issueFlow } from "./issue-flow.js";
@@ -52,10 +52,7 @@ const PLAIN_BRANCH = /^[\w][\w./+#-]*$/u;
  */
 function isStartable(card: Card | undefined): card is Card {
   return (
-    card !== undefined &&
-    (card.state === "free" || card.state === "with-issue") &&
-    !card.needsHuman &&
-    card.session === null
+    card !== undefined && isUntaken(card, card.session) && !card.needsHuman
   );
 }
 

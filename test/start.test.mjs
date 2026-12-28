@@ -213,6 +213,49 @@ test("it is starting until it shows a PR or a session, or ten minutes pass", asy
   }
 });
 
+test("an old merged PR does not show that a start came up", async (context) => {
+  const s = setup(context);
+  const old = topic("list", "with-issue", { prs: [pr({ state: "MERGED" })] });
+  const read = s.read([old]);
+
+  assert.deepEqual(await s.start(read), { ok: true });
+  s.starting.settle(buildBoard(read).cards);
+  assert.deepEqual([...s.starting.keys()], [KEY]);
+  assert.deepEqual(await s.start(read), no("starting"));
+  assert.equal(s.jobs.length, 1);
+
+  const opened = { ...old, prs: [...old.prs, pr({ number: 9 })] };
+  s.starting.settle(buildBoard(s.read([opened])).cards);
+  assert.equal(s.starting.keys().size, 0);
+});
+
+test("one with an open PR does not start, also if that is only seen now", async (context) => {
+  const s = setup(context);
+  const open = s.read([topic("list", "with-issue", { prs: [pr()] })]);
+
+  assert.deepEqual(await s.start(open), no("not-free"));
+  assert.deepEqual(
+    await s.start(s.read([topic("list", "with-issue")]), open),
+    no("not-free"),
+  );
+  assert.deepEqual(s.jobs, []);
+});
+
+test("only a session shows that a resumed one came up", async (context) => {
+  const s = setup(context);
+  const open = topic("list", "in-progress", { prs: [pr()] });
+  const read = s.read([open]);
+
+  assert.deepEqual(await s.resume(read), { ok: true });
+  s.starting.settle(buildBoard(read).cards);
+  assert.deepEqual(await s.resume(read), no("starting"));
+  assert.equal(s.jobs.length, 1);
+
+  const live = s.read([open], { sessions: [session(s.main)] });
+  s.starting.settle(buildBoard(live).cards);
+  assert.equal(s.starting.keys().size, 0);
+});
+
 test("a failure frees the topic, unless its terminal may be open", async (context) => {
   const s = setup(context);
   const read = s.read([topic("list")]);

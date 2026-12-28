@@ -70,14 +70,18 @@ export class Starting {
   }
 
   /**
-   * Lets go those that already show. To be called with each new reading.
+   * Lets go those that already show: by their session or, if they were started, by an open PR.
+   * A merged one may be from before. To be called with each new reading.
    * @param cards - Those of the board.
    * @example starting.settle(buildBoard(read).cards)
    */
   settle(cards: ReadonlyArray<Pick<Card, "key" | "prs" | "session">>): void {
     for (const { key, prs, session } of cards) {
       const kind = this.#openings.get(key)?.kind;
-      if (session !== null || (kind === "start" && prs.length > 0)) {
+      if (
+        session !== null ||
+        (kind === "start" && prs.some(({ state }) => state === "OPEN"))
+      ) {
         this.#openings.delete(key);
       }
     }
