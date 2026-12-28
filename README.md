@@ -46,7 +46,8 @@ topics-board service remove    # undoes it
 
 - It runs from a copy of its own, in `~/Library/Application Support/topics-board`. After updating `topics-board`, run `service install` again. If the new version does not start, the one before comes back.
 - If the panel crashes, macOS starts it again.
-- To change the port: `topics-board link --off`, edit `port` in `board.json`, and then `service install` and `link` again.
+- If you use `CLAUDE_CONFIG_DIR`, run `service install` in a terminal that has it: the panel and the agents it opens use that folder. If it changes later, install it again.
+- To change the port: `topics-board link --off`, edit `port` in `board.json`, and then `service install` and `link` again. If you forget the first step, the other two take the panel away from the old port, or give you the command if they cannot tell it was the panel.
 
 ## Open it from the iPhone
 
@@ -55,6 +56,8 @@ You need Tailscale on the Mac and on the iPhone, with the same account, and iOS 
 1. On the Mac, run `topics-board link`. It shows the address and a QR. If your tailnet does not allow publishing yet, it gives you the page to turn it on.
 2. Scan the QR with the iPhone and open it in Safari.
 3. Tap Share and then "Add to Home Screen" («Agregar a inicio»).
+
+**Use `https` if you can.** Turn on HTTPS certificates in the [DNS page of Tailscale](https://login.tailscale.com/admin/dns) and run `topics-board link` again. If the panel was already on the iPhone with `http`, delete that icon and add the new one. Your Mac's name in Tailscale will be in the public certificate logs, which anyone can read: if it says something you do not want to show, change it first. Without certificates the panel is published with `http`, with [this limit](#security-and-limits).
 
 The address does not change, and it is also in the panel's settings. It answers while the Mac is on and the panel is running. `topics-board link --off` stops publishing it and leaves the rest of what you publish with Tailscale as it was.
 
@@ -113,8 +116,10 @@ It does not delete the worktree, and says why, if:
 - it has uncommitted changes, a half-done merge or rebase, a submodule or another repo inside;
 - it has commits that are not on GitHub;
 - a Claude session there is working or waiting for an answer;
-- someone locked the worktree by hand, or the panel itself runs inside it;
+- a session opened outside the panel has it, someone locked it by hand, or the panel itself runs inside it;
 - any of that cannot be checked.
+
+It also does not take as the topic's the worktree of a branch that stays: the default branch of the repo, those named like `develop` or `release/…`, the one of the PRs of two topics, or one with commits pushed after the merge.
 
 ## Remove everything
 
@@ -134,7 +139,8 @@ Your repos, worktrees and open sessions stay as they are.
 **Who gets in**
 
 - **Whoever uses this Mac can open the panel, without a password,** and so can any program running on it. Use it only on a Mac you do not share.
-- From your tailnet, only the account that owns the Mac gets in. The address is `http`, but it travels inside Tailscale's encryption.
+- From your tailnet, only the account that owns the Mac gets in. With certificates the address is `https`.
+- **Without certificates it is `http`.** Between your devices it travels inside Tailscale's encryption, but nothing proves who answers: if you open it with Tailscale off on a network that is not yours, someone there could answer in its place.
 - It listens only on `127.0.0.1` and never uses Tailscale Funnel, which would open it to the internet. Do not turn Funnel on for its port.
 
 **What it cannot see**
