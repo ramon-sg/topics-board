@@ -21,6 +21,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isObject } from "./json.js";
 import { tryLock } from "./lock.js";
 import { messages } from "./messages.js";
 
@@ -130,15 +131,6 @@ export function repoKey(
   const wanted = repo.toLowerCase();
 
   return Object.keys(repos).find((key) => key.toLowerCase() === wanted);
-}
-
-/**
- * Whether a value of JSON is an object.
- * @param value - Anything parsed.
- * @returns True if it is, and not a list nor null.
- */
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**

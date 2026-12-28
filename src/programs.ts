@@ -103,3 +103,37 @@ export function findProgram(
 
   return versioned;
 }
+
+/** How the panel finds the programs it runs, and the environment they get. */
+export interface Programs {
+  /** Where a program is, or null. */
+  find: (name: string) => string | null;
+  env: NodeJS.ProcessEnv;
+}
+
+/** Variables that would make git or `issue-flow` look at another repo. */
+const OTHER_REPO = ["GH_REPO", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
+
+/**
+ * The programs of an environment. What they run is looked for in the usual places too, since
+ * the panel may start with a bare `PATH`; nothing asks for a password.
+ * @param env - The environment of the panel.
+ * @returns How to find them and what to run them with.
+ * @example programsOf(process.env).find("git")
+ */
+export function programsOf(env: NodeJS.ProcessEnv): Programs {
+  const kept = Object.entries(env).filter(
+    ([name]) => !OTHER_REPO.includes(name),
+  );
+
+  return {
+    find: (name) => findProgram(name, env),
+    env: {
+      ...Object.fromEntries(kept),
+      PATH: [env.PATH, ...knownFolders("gh", env)]
+        .filter(Boolean)
+        .join(delimiter),
+      GIT_TERMINAL_PROMPT: "0",
+    },
+  };
+}

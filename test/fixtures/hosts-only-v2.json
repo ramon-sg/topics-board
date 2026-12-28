@@ -1,0 +1,11 @@
+{
+  "dataVersion": 2,
+  "repo": "acme/api",
+  "base": "main",
+  "groups": [],
+  "topics": [],
+  "concessions": [],
+  "pendingStubs": [],
+  "problems": [],
+  "warnings": []
+}

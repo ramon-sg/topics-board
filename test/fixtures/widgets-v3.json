@@ -1,0 +1,99 @@
+{
+  "dataVersion": 3,
+  "repo": "acme/widgets",
+  "base": "main",
+  "somethingNew": { "ignored": true },
+  "groups": [
+    {
+      "id": "shop",
+      "path": "docs/topics/shop",
+      "title": "La tienda",
+      "goal": "Vender en línea.",
+      "outOfScope": "Los envíos.",
+      "order": "Primero la lista.",
+      "phase": null,
+      "guidelines": {
+        "prioritize": "Lo simple.",
+        "sources": "La guía.",
+        "neverConcede": "Los pagos.",
+        "stopAndAsk": "Los precios."
+      }
+    }
+  ],
+  "topics": [
+    {
+      "id": "list",
+      "path": "docs/topics/shop/list.md",
+      "group": "shop",
+      "title": "La lista",
+      "summary": "Muestra los productos.",
+      "phase": null,
+      "repo": "acme/widgets",
+      "waitsFor": [],
+      "invents": [],
+      "doneWhen": "Se ven los productos.",
+      "description": "",
+      "state": "in-progress",
+      "issue": {
+        "number": 7,
+        "url": "https://github.com/acme/widgets/issues/7",
+        "labels": ["topic", "autopilot"]
+      },
+      "prs": [
+        {
+          "number": 8,
+          "url": "https://github.com/acme/widgets/pull/8",
+          "state": "OPEN",
+          "draft": false,
+          "attention": "ready",
+          "branch": "feat/list",
+          "updatedAt": "2027-01-10T10:00:00Z",
+          "mergedAt": null
+        }
+      ],
+      "waitingFor": [],
+      "unblocks": ["cart"]
+    },
+    {
+      "id": "cart",
+      "path": "docs/topics/shop/cart.md",
+      "group": "shop",
+      "title": "El carro",
+      "summary": "Junta lo elegido.",
+      "phase": null,
+      "repo": "acme/api",
+      "waitsFor": ["list"],
+      "invents": [],
+      "doneWhen": "Se suma un producto.",
+      "description": "",
+      "state": "blocked",
+      "issue": null,
+      "prs": [],
+      "waitingFor": ["list"],
+      "unblocks": []
+    }
+  ],
+  "concessions": [
+    {
+      "slug": "no-photos",
+      "path": "docs/topics/concessions/no-photos.md",
+      "title": "Sin fotos",
+      "topic": "list",
+      "issue": 7,
+      "pr": 8,
+      "status": "open",
+      "code": false,
+      "today": "Solo el nombre.",
+      "complete": "Con fotos.",
+      "meanwhile": "Se elige a ciegas.",
+      "revisit": { "kind": "topic", "id": "cart", "reason": null },
+      "due": false,
+      "repo": "acme/widgets"
+    }
+  ],
+  "pendingStubs": [
+    { "path": "src/cart.stub.ts", "consumer": "list", "provider": "cart" }
+  ],
+  "problems": [],
+  "warnings": []
+}
