@@ -227,17 +227,24 @@ export class Reader {
   /**
    * Reads again what an action needs: the repo of the topic and all that is on this computer,
    * nothing of it from before the call. Of the other repos the last good reading is used, for
-   * the slots their topics take: a slow one never delays a button.
+   * the slots and worktrees their topics take. One that was never read nor failed is waited
+   * for, once: until then nobody knows what its topics take.
    * @param repo - The one that lists the topic, which has to be read.
    * @returns What was read.
    * @throws UnreadError if that repo could not be read; ConfigError if the settings cannot.
    * @example await reader.fresh("acme/widgets")
    */
   async fresh(repo: string): Promise<BoardInput> {
-    const path = this.#readConfig().repos[repo]?.path;
+    const { repos } = this.#readConfig();
+    const path = repos[repo]?.path;
     const [read] = await Promise.all([
       path === undefined ? null : this.#turnsOf(repo, path).fresh(),
       this.#local.fresh(),
+      ...Object.entries(repos)
+        .filter(([other]) => other !== repo && !this.#repos.has(other))
+        .map(async ([other, { path: checkout }]) =>
+          this.#turnsOf(other, checkout).shared(),
+        ),
     ]);
 
     if (read !== null && "problem" in read) throw new UnreadError(read.problem);

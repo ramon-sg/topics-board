@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { buildBoard } from "../dist/board.js";
 import { programsOf } from "../dist/programs.js";
 import { TerminalError } from "../dist/terminal.js";
 import { readCheckout } from "../dist/worktrees.js";
@@ -338,6 +339,109 @@ test("a slow repo does not delay the buttons of another one", async (context) =>
   const started = await p.post(`${TOPIC}/start`);
   assert.equal(started.json.ok, true);
   assert.equal(reads.filter((repo) => repo === "acme/api").length, before);
+});
+
+// The panel right after its start: `acme/api` takes long to be read for the first time.
+async function starting(context, options) {
+  let release;
+  const first = new Promise((resolve) => (release = resolve));
+  const reads = [];
+  const p = await panel(context, {
+    readerTimes: { waitMs: 50, reuseMs: 0 },
+    ...options,
+    sources: (known) => ({
+      ...options.sources,
+      repo: async (repo) => {
+        reads.push(repo);
+        if (repo !== "acme/api") return input(known.topics).repos[0];
+        await first;
+        return options.api;
+      },
+    }),
+  });
+  p.setConfig({
+    slots: 1,
+    repos: {
+      "acme/widgets": { path: p.main, permissions: "free" },
+      "acme/api": { path: p.main },
+    },
+  });
+  const { json } = await p.get("/api/board");
+  assert.equal(json.refreshing, true);
+  assert.equal(json.repos[1].readAt, null);
+  return { ...p, release, reads };
+}
+
+/** Presses a button and lets the slow repo answer a little later. */
+async function pressAndRelease(p, name) {
+  let isDone = false;
+  const pressed = p.post(`${TOPIC}/${name}`).then((answer) => {
+    isDone = true;
+    return answer;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const wasDone = isDone;
+  p.release();
+  const answer = await pressed;
+  assert.equal(wasDone, false, "it did not wait for the first read");
+  return answer;
+}
+
+const ofApi = (topics) => ({ ...input(topics).repos[0], repo: "acme/api" });
+
+test("a start waits for the first read of a repo that may take the last slot", async (context) => {
+  const jobs = [];
+  const p = await starting(context, {
+    api: ofApi([topic("pay", "in-progress", { prs: [pr()] })]),
+    tools: { open: async (job) => (jobs.push(job), "cmux") },
+  });
+  const { json } = await pressAndRelease(p, "start");
+
+  assert.deepEqual([json.ok, json.reason], [false, "full"]);
+  assert.deepEqual(jobs, []);
+});
+
+test("a close waits for the first read of a repo whose topic may use the worktree", async (context) => {
+  const merged = { state: "MERGED", mergedAt: "2027-01-10T10:00:00Z" };
+  const seen = [];
+  const p = await starting(context, {
+    topics: [topic("list", "done", { prs: [pr(merged)] })],
+    api: ofApi([topic("pay", "in-progress", { prs: [pr({ number: 9 })] })]),
+    sources: {
+      checkouts: async () => ({
+        "acme/widgets": {
+          path: "/work/widgets",
+          worktrees: [{ path: "/work/list", branch: "feat/list", lock: null }],
+        },
+      }),
+    },
+    tools: {
+      close: async (card, tools) => {
+        const { cards } = buildBoard(await tools.read());
+        seen.push(cards.find(({ key }) => key === card.key).hasWorktree);
+        return "kept";
+      },
+    },
+  });
+  await pressAndRelease(p, "close");
+
+  assert.deepEqual(seen, [false]);
+});
+
+test("a repo whose first read failed is not waited for again", async (context) => {
+  const p = await starting(context, {
+    api: { repo: "acme/api", problem: "sin red" },
+    tools: { open: async () => "cmux" },
+  });
+  p.release();
+  await until(
+    async () => (await p.get("/api/board")).json.problems.length === 1,
+  );
+  await until(async () => !(await p.get("/api/board")).json.refreshing);
+  const before = p.reads.filter((repo) => repo === "acme/api").length;
+
+  assert.equal((await p.post(`${TOPIC}/start`)).json.ok, true);
+  assert.equal(p.reads.filter((repo) => repo === "acme/api").length, before);
 });
 
 test("a close that another repo inside stops says where it is", async (context) => {
