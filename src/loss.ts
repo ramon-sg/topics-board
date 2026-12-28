@@ -2,7 +2,7 @@
  * @file What would be lost with a worktree. If git cannot tell, it counts as lost.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { isObject } from "./json.js";
 import { isInside } from "./paths.js";
 import type { Programs } from "./programs.js";
@@ -14,6 +14,12 @@ export interface MergedPrs {
   /** As `owner/name`. */
   repo: string;
   numbers: readonly number[];
+}
+
+/** What a worktree has that is in no commit. */
+export interface Dirt {
+  /** The other repo in it, by its path from the worktree, if that is what there is. */
+  nested: string | null;
 }
 
 const LIMITS = { timeoutMs: 30_000, maxBytes: 128_000_000 };
@@ -98,47 +104,64 @@ function hasHidden(folder: string, index: string): boolean {
 }
 
 /**
+ * What there is to say of a repo inside a worktree.
+ * @param folder - The worktree.
+ * @param path - The other repo.
+ * @returns It, in one line.
+ */
+function nestedIn(folder: string, path: string): Dirt {
+  return { nested: relative(folder, path).replaceAll(/\p{Cc}/gu, "?") };
+}
+
+/**
  * Whether there is another repo inside a worktree, or a worktree of another one: git says
  * nothing of those in a folder it ignores, and their commits may be nowhere else.
  * @param folder - The worktree. Every folder is searched, also `node_modules`.
  * @param programs - What to run it with.
  * @param searchMs - How long it may take.
- * @returns True also if the search failed or did not end in time.
+ * @returns The first one; without its path if the search failed or did not end in time, and null
+ *   if there is none.
  */
-async function holdsRepo(
+async function repoIn(
   folder: string,
   programs: Programs,
   searchMs: number,
-): Promise<boolean> {
+): Promise<Dirt | null> {
   const { code, stdout } = await run(
     programs.find("find") ?? FIND,
     [folder, "-mindepth", "2", "-iname", ".git", "-print", "-quit"],
     { cwd: "/", env: programs.env, ...LIMITS, timeoutMs: searchMs },
   );
 
-  return code !== 0 || stdout !== "";
+  // NOTE: a path is only whole with its end of line.
+  if (stdout.endsWith("\n")) {
+    return nestedIn(folder, dirname(stdout.slice(0, -1)));
+  }
+
+  return code === 0 && stdout === "" ? null : { nested: null };
 }
 
 /**
- * Whether a worktree has something that is in no commit, or half done.
+ * What a worktree has that is in no commit, or half done.
  * @param folder - The worktree.
  * @param checkout - Its repo: another worktree may be inside this one.
  * @param programs - How to run git.
  * @param searchMs - How long to look for other repos in it.
- * @returns True if so or in doubt. What git ignores does not count, unless it is a repo.
- * @example await isDirty("/work/list", checkout, programs)
+ * @returns It, also in doubt; null if there is nothing. What git ignores does not count, unless
+ *   it is a repo.
+ * @example (await dirtOf("/work/list", checkout, programs))?.nested // "tmp/copy"
  */
-export async function isDirty(
+export async function dirtOf(
   folder: string,
   checkout: Checkout,
   programs: Programs,
   searchMs = SEARCH_MS,
-): Promise<boolean> {
-  const holdsOther = checkout.worktrees.some(
+): Promise<Dirt | null> {
+  const other = checkout.worktrees.find(
     ({ path }) => path !== folder && isInside(folder, path),
   );
 
-  if (holdsOther) return true;
+  if (other !== undefined) return nestedIn(folder, other.path);
   const [status, index, gitFolder] = await Promise.all([
     gitIn(folder, programs, [
       "status",
@@ -150,14 +173,14 @@ export async function isDirty(
     gitIn(folder, programs, ["rev-parse", "--absolute-git-dir"]),
   ]);
 
-  return (
+  const isDirty =
     status !== "" ||
     index === null ||
     gitFolder === null ||
     hasHidden(folder, index) ||
-    HALF_DONE.some((name) => existsSync(join(gitFolder, name))) ||
-    (await holdsRepo(folder, programs, searchMs))
-  );
+    HALF_DONE.some((name) => existsSync(join(gitFolder, name)));
+
+  return isDirty ? { nested: null } : repoIn(folder, programs, searchMs);
 }
 
 /**

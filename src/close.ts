@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { buildBoard, type Card } from "./board.js";
 import { closeWorkspace, CMUX_TIMES } from "./cmux.js";
 import { issueFlow, type IssueFlow } from "./issue-flow.js";
-import { isDirty, isUnpushed, leftBranch, type MergedPrs } from "./loss.js";
+import { dirtOf, isUnpushed, leftBranch, type MergedPrs } from "./loss.js";
 import { messages } from "./messages.js";
 import { realPath } from "./paths.js";
 import { findPlaces, listTopics, type Place } from "./places.js";
@@ -185,7 +185,10 @@ async function obstacleOf(
   const { checkout, worktree } = current;
   const state = await lockStateOf(worktree.lock, target.folder, tools);
   if (state.is === "held") return "locked";
-  if (await isDirty(worktree.path, checkout, programs, times.searchMs)) {
+  const dirt = await dirtOf(worktree.path, checkout, programs, times.searchMs);
+  if (dirt !== null) {
+    if (dirt.nested !== null) tools.onNested(dirt.nested);
+
     return "dirty";
   }
 
@@ -489,6 +492,9 @@ export async function closeTopic(
       process.kill(pid, name);
     },
     times: TIMES,
+    onNested: () => {
+      // NOTE: who asks may not want to know.
+    },
     ...tools,
   });
 
