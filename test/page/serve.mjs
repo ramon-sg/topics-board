@@ -214,7 +214,7 @@ async function answer(request, path) {
 
   switch (path) {
     case "/api/health":
-      return [200, { ok: true, version: "dev" }];
+      return [200, { ok: true, name: "topics-board", version: "dev" }];
     case "/api/board":
     case "/api/refresh":
       return [200, stateNow()];

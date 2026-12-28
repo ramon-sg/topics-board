@@ -179,7 +179,11 @@ test("health says the version, and nobody keeps the API", async (context) => {
   const p = await panel(context);
   const answer = await p.get("/api/health");
 
-  assert.deepEqual(answer.json, { ok: true, version: "9.9.9" });
+  assert.deepEqual(answer.json, {
+    ok: true,
+    name: "topics-board",
+    version: "9.9.9",
+  });
   assert.equal(answer.headers["cache-control"], "no-store");
 });
 
@@ -370,6 +374,18 @@ test("events come when something changes, and only while someone looks it reads"
   const before = p.known.reads;
   await sleep(200);
   assert.equal(p.known.reads, before);
+});
+
+test("one that listens quietly makes it read less, and a page as usual", async (context) => {
+  const p = await panel(context, {
+    eventTimes: { fullMs: 20, localMs: 20, beatMs: 20, quietFullMs: 60_000 },
+  });
+  const app = p.watch("?quiet=1");
+  await until(() => app.text.includes("event: board"));
+  await sleep(150);
+  assert.equal(p.known.reads, 1);
+  p.watch("?quiet=0");
+  await until(() => p.known.reads >= 4);
 });
 
 test("a page that looks sees a session that waits without asking GitHub", async (context) => {

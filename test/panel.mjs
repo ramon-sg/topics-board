@@ -147,7 +147,8 @@ export async function panel(context, options = {}) {
           body,
         ),
       ),
-    watch: () => open(port, `GET /api/events HTTP/1.1\r\n${local}\r\n\r\n`),
+    watch: (query = "") =>
+      open(port, `GET /api/events${query} HTTP/1.1\r\n${local}\r\n\r\n`),
   };
 }
 

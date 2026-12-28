@@ -2,6 +2,7 @@
 /** @file `topics-board` CLI. Exits 0 on success, 1 on failure and 2 on bad usage. */
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { manageApp } from "./app-build.js";
 import { MAX_PORT, MIN_PORT } from "./config.js";
 import { messages } from "./messages.js";
 import { serve } from "./serve.js";
@@ -29,6 +30,34 @@ function portOf(written: string): number | null {
   const port = /^\d{1,5}$/u.test(written) ? Number(written) : -1;
 
   return port === 0 || (port >= MIN_PORT && port <= MAX_PORT) ? port : null;
+}
+
+/**
+ * What to do with the Mac app.
+ * @param words - What follows `app`.
+ * @returns It; null if it is not one thing it can do.
+ */
+function appActionOf(words: string[]): "install" | "remove" | null {
+  const [action, ...others] = words;
+  if (others.length > 0) return null;
+
+  return action === "install" || action === "remove" ? action : null;
+}
+
+/**
+ * Whether there is a command for some words.
+ * @param words - What was written without its options.
+ * @param hasPort - Whether it came with `--port`, which only `serve` takes.
+ * @returns True also without any: that shows the help.
+ */
+function isUnderstood(words: string[], hasPort: boolean): boolean {
+  const [command, ...others] = words;
+  if (command === "serve") return others.length === 0;
+  if (hasPort) return false;
+
+  return (
+    command === undefined || (command === "app" && appActionOf(others) !== null)
+  );
 }
 
 /**
@@ -66,15 +95,17 @@ async function run(args: string[]): Promise<number> {
 
   const { values: flags, positionals } = parsed;
   const [command, ...others] = positionals;
-  const isServe = command === "serve" && others.length === 0;
-  if (command !== undefined && !isServe) return refuse(unknown);
-  if (flags.port !== undefined && !isServe) return refuse(unknown);
+  const hasPort = flags.port !== undefined;
+  if (!isUnderstood(positionals, hasPort)) return refuse(unknown);
 
-  if (!isServe || flags.version || flags.help) {
+  if (command === undefined || flags.version || flags.help) {
     process.stdout.write(`${flags.version ? version() : messages.help}\n`);
 
     return 0;
   }
+
+  const action = appActionOf(others);
+  if (action !== null) return manageApp(action, process.env, version());
 
   const port = flags.port === undefined ? undefined : portOf(flags.port);
   if (port === null) return refuse(messages.server.badPort);

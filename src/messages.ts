@@ -8,6 +8,8 @@ Panel local de los temas de issue-flow.
 
 Comandos:
   serve [--port <n>]  Abre el panel en este equipo, en el puerto de board.json.
+  app install         Arma la app para Mac y la deja en ~/Applications.
+  app remove          Borra la app y sus datos.
 
 Opciones:
   -h, --help  Muestra esta ayuda.
@@ -157,6 +159,47 @@ Opciones:
     badSetting: (field: string, expected: string): string =>
       `«${field}» tiene que ser ${expected}.`,
     noChange: "El pedido no trae nada que cambiar.",
+  },
+  app: {
+    onlyMac:
+      "La app es solo para Mac. En otro equipo, usa el panel en el navegador.",
+    oldSystem: (oldest: number): string =>
+      `La app necesita macOS ${oldest} o posterior.`,
+    badArch: "No hay una app para el procesador de este equipo.",
+    noSpace: (needed: number): string =>
+      `Falta espacio en el disco: armar la app necesita ${needed} GB libres.`,
+    otherDisk:
+      "Tu carpeta ~/Applications está en otro disco que ~/.cache, y la app no se puede cambiar de una vez. Pon XDG_CACHE_HOME en ese disco y vuelve a intentar.",
+    offline:
+      "No hay conexión con registry.npmjs.org, que hace falta para armar la app. Revísala y vuelve a intentar.",
+    noNode: (oldest: string): string =>
+      `Armar la app necesita Node ${oldest} o posterior, con su npm. Instálalo y vuelve a intentar.`,
+    incomplete:
+      "El paquete de topics-board está incompleto: faltan los archivos de la app. Instálalo de nuevo.",
+    foreign: (app: string): string =>
+      `En ${app} hay otra app, que no es la de topics-board, y no se tocó. Muévela o cámbiale el nombre.`,
+    open: "La app está abierta. Ciérrala con ⌘Q y vuelve a intentar.",
+    noPrograms: "no se pudo ver si la app está abierta.",
+    unsafeCache:
+      "La carpeta de topics-board en la caché no es solo tuya, y otro podría cambiar lo que se instala. Bórrala y vuelve a intentar.",
+    packages: "Bajando lo que hace falta para armar la app…",
+    electron: "Bajando Electron (unos 120 MB) y armando la app…",
+    packagesFailed: (reason: string): string =>
+      `No se pudo bajar lo que hace falta${reason && `: ${reason}`}. Revisa la conexión y vuelve a intentar.`,
+    buildFailed: (reason: string): string =>
+      `No se pudo bajar Electron o armar la app${reason && `: ${reason}`}. Revisa la conexión y vuelve a intentar.`,
+    slow: "tardó demasiado",
+    cancelled: "Cancelado. No se instaló nada.",
+    badResult:
+      "La app no quedó bien armada y no se instaló. Vuelve a intentar.",
+    failed: (reason: string): string => `No se instaló la app: ${reason}`,
+    notRestored: (kept: string): string =>
+      `Tampoco se pudo volver a poner la que había. Está en ${kept}`,
+    installed: (app: string): string =>
+      `Lista: ${app}. Ábrela desde Spotlight.`,
+    removed: "Se borraron la app y sus datos. El panel sigue igual.",
+    notRemoved: (reason: string): string => `No se pudo borrar: ${reason}`,
+    notInstalled: "No está instalada.",
   },
   expected: {
     integer: (min: number, max: number): string =>

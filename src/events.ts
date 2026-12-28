@@ -1,6 +1,7 @@
 /**
  * @file The live notices: each open page gets the state when it changes. Only while there is
- * one is anything read by itself.
+ * one is anything read by itself, and little while those that listen do it quietly: the app of
+ * the Mac with its window hidden, which only wants a number.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HttpError, SAFE_HEADERS, STATUS } from "./http.js";
@@ -13,6 +14,9 @@ export interface EventTimes {
   fullMs: number;
   /** Reading only this computer. */
   localMs: number;
+  /** The same two while everyone listens quietly. */
+  quietFullMs: number;
+  quietLocalMs: number;
   /** Telling the pages that the connection is alive. */
   beatMs: number;
 }
@@ -20,6 +24,8 @@ export interface EventTimes {
 const TIMES: EventTimes = {
   fullMs: 60_000,
   localMs: 5000,
+  quietFullMs: 300_000,
+  quietLocalMs: 30_000,
   beatMs: 25_000,
 };
 
@@ -50,13 +56,19 @@ export class Events {
 
   readonly #times: EventTimes;
 
-  readonly #clients = new Set<ServerResponse>();
+  /** Whether each one listens quietly. */
+  readonly #clients = new Map<ServerResponse, boolean>();
+
+  /** How it reads by itself now; null if it does not. */
+  #rhythm: "usual" | "quiet" | null = null;
 
   #timers: NodeJS.Timeout[] = [];
 
-  constructor(reader: Reader, times: EventTimes = TIMES) {
+  #beat: NodeJS.Timeout | undefined;
+
+  constructor(reader: Reader, times: Partial<EventTimes> = {}) {
     this.#reader = reader;
-    this.#times = times;
+    this.#times = { ...TIMES, ...times };
     this.#reader.onChange = (state) => this.#write(noticeOf(state));
   }
 
@@ -65,10 +77,15 @@ export class Events {
    * that is already closed is ignored.
    * @param request - What asks for it.
    * @param response - Where it is written.
+   * @param isQuiet - Whether it does with few reads.
    * @throws HttpError if there are too many.
    * @example events.add(request, response)
    */
-  add(request: IncomingMessage, response: ServerResponse): void {
+  add(
+    request: IncomingMessage,
+    response: ServerResponse,
+    isQuiet = false,
+  ): void {
     // NOTE: it left while its access was checked, and nothing would tell that it closes.
     if (response.destroyed || request.socket.destroyed) return;
     const isHead = request.method === "HEAD";
@@ -90,51 +107,75 @@ export class Events {
 
     response.on("close", () => this.#remove(response));
     response.on("error", () => this.#remove(response));
-    this.#clients.add(response);
+    this.#clients.set(response, isQuiet);
     const state = this.#reader.last();
     response.write(state === null ? RETRY : `${RETRY}${noticeOf(state)}`);
-    if (this.#clients.size === 1) this.#start();
-    void this.#open();
+    this.#keepRhythm();
+    void this.#open(isQuiet);
   }
 
   /**
    * Ends every connection.
    */
   close(): void {
-    for (const client of this.#clients) {
+    for (const client of this.#clients.keys()) {
       this.#remove(client);
       client.end();
     }
   }
 
-  /** Reads for a page that just came. What fails is told by the board. */
-  async #open(): Promise<void> {
+  /**
+   * Reads for one that just came, if what is known is older than its rhythm allows. What fails
+   * is told by the board.
+   * @param isQuiet - Whether it does with few reads.
+   */
+  async #open(isQuiet: boolean): Promise<void> {
+    const { fullMs, quietFullMs } = this.#times;
     try {
-      await this.#reader.current();
+      await this.#reader.current(isQuiet ? quietFullMs : fullMs);
     } catch {
       // NOTE: there is nothing to show yet; the next read will tell.
     }
   }
 
-  /** Reads by itself from now on. */
-  #start(): void {
-    const { fullMs, localMs, beatMs } = this.#times;
+  /** Reads by itself as often as those that listen need. Without any, nothing is read. */
+  #keepRhythm(): void {
+    const isQuiet = [...this.#clients.values()].every(Boolean);
+    const listened = isQuiet ? "quiet" : "usual";
+    const rhythm = this.#clients.size === 0 ? null : listened;
+    if (rhythm === this.#rhythm) return;
+    const { fullMs, localMs, quietFullMs, quietLocalMs, beatMs } = this.#times;
+    for (const timer of this.#timers) clearInterval(timer);
+    this.#timers = [];
+    if (this.#rhythm === null) {
+      this.#beat = setInterval(() => this.#write(BEAT), beatMs);
+    }
+
+    this.#rhythm = rhythm;
+    if (rhythm === null) {
+      clearInterval(this.#beat);
+
+      return;
+    }
+
     this.#timers = [
-      setInterval(() => this.#reader.readSoon(), fullMs),
-      setInterval(() => this.#reader.readLocalSoon(), localMs),
-      setInterval(() => this.#write(BEAT), beatMs),
+      setInterval(
+        () => this.#reader.readSoon(),
+        isQuiet ? quietFullMs : fullMs,
+      ),
+      setInterval(
+        () => this.#reader.readLocalSoon(),
+        isQuiet ? quietLocalMs : localMs,
+      ),
     ];
   }
 
   /**
-   * Forgets a page; without any, nothing else is read.
+   * Forgets a page.
    * @param client - It.
    */
   #remove(client: ServerResponse): void {
-    this.#clients.delete(client);
-    if (this.#clients.size > 0) return;
-    for (const timer of this.#timers) clearInterval(timer);
-    this.#timers = [];
+    if (this.#clients.delete(client)) this.#keepRhythm();
   }
 
   /**
@@ -142,7 +183,7 @@ export class Events {
    * @param text - What.
    */
   #write(text: string): void {
-    for (const client of this.#clients) {
+    for (const client of this.#clients.keys()) {
       client.write(text);
       if (client.writableLength > MAX_WAITING_BYTES) {
         this.#remove(client);

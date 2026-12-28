@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The icon of the page (web/icon.svg) in the shape and margins of macOS: 824 of 1024. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#2145c4" />
+  <g transform="translate(512 508) scale(1.75) translate(-256 -254)">
+    <path
+      d="M148 104h216v300l-27-26-27 26-27-26-27 26-27-26-27 26-27-26-27 26z"
+      fill="#fff"
+    />
+    <path
+      d="M184 160h144M184 212h92"
+      stroke="#14193a"
+      stroke-width="22"
+      stroke-linecap="round"
+    />
+    <path
+      d="M148 268h216"
+      stroke="#2145c4"
+      stroke-width="8"
+      stroke-dasharray="18 14"
+    />
+    <circle cx="200" cy="322" r="18" fill="#d02f1f" />
+    <path
+      d="M244 322h84"
+      stroke="#14193a"
+      stroke-width="22"
+      stroke-linecap="round"
+    />
+  </g>
+</svg>

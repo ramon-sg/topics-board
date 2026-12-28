@@ -22,8 +22,8 @@
     "url": "git+https://github.com/ramon-sg/topics-board.git"
   },
   "scripts": {
-    "build": "tsc && tsc -p web",
-    "bundle": "node scripts/bundle.mjs",
+    "build": "tsc && tsc -p web && tsc -p app",
+    "bundle": "node scripts/bundle.mjs && node scripts/bundle-app.mjs",
     "dev:page": "npm run build && npm run bundle && node test/page/serve.mjs",
     "test": "npm run build && npm run bundle && node --test test/*.test.mjs",
     "prepublishOnly": "npm test",
@@ -40,6 +40,7 @@
   "devDependencies": {
     "@ramon-sg/eslint-plugin": "0.1.0",
     "@types/node": "^24.0.0",
+    "electron": "45.8.2",
     "esbuild": "0.28.2",
     "oxlint": "1.90.0",
     "oxlint-tsgolint": "7.0.2005",

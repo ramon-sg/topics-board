@@ -41,6 +41,10 @@ for (const args of [
   ["serve", "more"],
   ["--port", "5000"],
   ["serve", "--port"],
+  ["app"],
+  ["app", "nope"],
+  ["app", "install", "more"],
+  ["app", "install", "--port", "5000"],
 ]) {
   test(`${args.join(" ")} is bad usage`, () => {
     const result = run("dist/cli.js", ...args);
@@ -62,6 +66,12 @@ test("the package has the bundle and no runtime dependencies", () => {
   assert.deepEqual(pack.files.map((file) => file.path).sort(), [
     "LICENSE",
     "README.md",
+    "bundle/app/build-lock.json",
+    "bundle/app/build.mjs",
+    "bundle/app/icon.icns",
+    "bundle/app/main.cjs",
+    "bundle/app/offline.css",
+    "bundle/app/offline.html",
     "bundle/cli.js",
     "bundle/web/app.js",
     "bundle/web/gabarito-OFL.txt",
@@ -125,7 +135,11 @@ for (const [cli, signal] of [
     const url = await panel.ready;
 
     const health = await (await fetch(`${url}/api/health`)).json();
-    assert.deepEqual(health, { ok: true, version: own.version });
+    assert.deepEqual(health, {
+      ok: true,
+      name: "topics-board",
+      version: own.version,
+    });
     const page = await (await fetch(url)).text();
     assert.match(page, /<title>Temas<\/title>/);
     const board = await (await fetch(`${url}/api/board`)).json();
