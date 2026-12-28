@@ -36,8 +36,21 @@ interface Outcome {
 interface Doubt {
   /** Where how it ended is told, if it is one of several. */
   results: Map<string, Closing> | null;
-  /** When the board shown then was read: that one, sent again, says nothing new. */
-  readAt: string | undefined;
+  /** When its repo was last read then: until it is read again, nothing says it is still open. */
+  readAt: string | null;
+}
+
+/**
+ * When the repo of a topic was read. The board has its own time, but the server dates each
+ * answer, also with what it read before.
+ * @param board - What was read.
+ * @param key - The key of the topic.
+ * @returns The time; null if it is not known.
+ */
+function repoReadAt(board: PageState | null, key: string): string | null {
+  const card = board?.cards.find((one) => one.key === key);
+
+  return board?.repos.find(({ repo }) => repo === card?.repo)?.readAt ?? null;
 }
 
 /**
@@ -321,14 +334,16 @@ export class Deeds {
     const page = this.#page;
     const { stillOpen, closedLater } = texts.results;
     for (const [key, { results, readAt }] of this.#doubts) {
-      if (page.board?.readAt === readAt) continue;
       const card = page.board?.cards.find((one) => one.key === key);
       if (card?.steps.closed === true) {
         this.#doubts.delete(key);
         page.failures.delete(key);
         results?.set(key, { state: "closed", text: "" });
         this.#tell(closedLater(card.title));
-      } else if (card?.steps.closed === false) {
+      } else if (
+        card?.steps.closed === false &&
+        repoReadAt(page.board, key) !== readAt
+      ) {
         // NOTE: the panel may still be closing it, so the next boards are looked at too.
         page.failures.set(key, stillOpen);
         results?.set(key, { state: "open" });
@@ -368,7 +383,7 @@ export class Deeds {
     const outcome = await this.#act("close", key);
     if (!outcome.known) {
       outcome.text = texts.results.unknownClose;
-      this.#doubts.set(key, { results, readAt: page.board?.readAt });
+      this.#doubts.set(key, { results, readAt: repoReadAt(page.board, key) });
       results?.set(key, { state: "unknown" });
     }
 

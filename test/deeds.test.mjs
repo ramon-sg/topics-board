@@ -10,6 +10,7 @@ const pathOf = (id, what) =>
 
 const cardOf = (id, closed = false) => ({
   key: keyOf(id),
+  repo: "acme/widgets",
   title: `Tema ${id}`,
   section: closed ? "done" : "yours",
   reason: closed ? null : "to-close",
@@ -17,15 +18,32 @@ const cardOf = (id, closed = false) => ({
   prs: [],
 });
 
-let reads = 0;
+let time = 1_800_000_000_000;
 
-/** Each one was read later than the one before. */
+/** A time later than every one before. */
+const later = () => new Date((time += 1000)).toISOString();
+
+/** What the server answers after reading the repo again. */
 const boardOf = (...cards) => ({
-  readAt: new Date(1_800_000_000_000 + (reads += 1000)).toISOString(),
+  readAt: later(),
+  repos: [
+    { repo: "acme/other", readAt: later() },
+    { repo: "acme/widgets", readAt: later() },
+  ],
   cards,
   problems: [],
   settings: { slots: 3, terminal: "auto" },
   slots: { used: 0, total: 3 },
+});
+
+/** What it answers without reading that repo again: it dates every answer as of now. */
+const again = (board, cards = board.cards) => ({
+  ...board,
+  readAt: later(),
+  repos: board.repos.map((one) =>
+    one.repo === "acme/widgets" ? one : { ...one, readAt: later() },
+  ),
+  cards,
 });
 
 const NOTHING = [200, { ignored: [], more: 0 }];
@@ -85,14 +103,18 @@ test("a topic the board cannot tell about stays unknown", async (context) => {
   assert.deepEqual(b.states(), ["unknown", "skipped"]);
 });
 
-test("the board of before, sent again, does not tell how a closing ended", async (context) => {
+test("a repo not read again does not tell that a closing left it open", async (context) => {
   const b = start(context, ["a", "b"]);
   await b.ask("a", "b");
   void b.deeds.confirm();
   await b.pass(120_000);
-  b.page.show({ ...b.page.board });
+  const before = b.page.board;
+  b.page.show(again(before));
   assert.deepEqual(b.states(), ["unknown", "skipped"]);
   assert.match(b.page.failures.get(keyOf("a")), /No se sabe si se cerró/u);
+
+  b.page.show(again(before, [cardOf("a", true), cardOf("b")]));
+  assert.deepEqual(b.states(), ["closed", "skipped"], "its worktree is gone");
 });
 
 test("closing several goes on after one that is kept", async (context) => {

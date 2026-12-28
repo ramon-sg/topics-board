@@ -19,6 +19,15 @@ let telling: ReturnType<typeof setTimeout> | undefined;
 /** What is still to be read aloud. */
 let waiting: string[] = [];
 
+/** Where something was last written to be read aloud. */
+let spoken: HTMLElement | null = null;
+
+/** Empties it, so nothing old stays and the same text again is a change. */
+function hush(): void {
+  if (spoken !== null) spoken.textContent = "";
+  spoken = null;
+}
+
 /**
  * Puts the notice where it can be seen: with a sheet open, inside it.
  * @param sheet - What may be open over the page.
@@ -52,11 +61,12 @@ export function say(toast: HTMLElement, text: string): void {
  */
 export function tell(place: () => HTMLElement, text: string): void {
   clearTimeout(telling);
+  hush();
   waiting.push(text);
   telling = setTimeout(() => {
-    const region = place();
-    patch(region, html`${waiting.map((one) => html`<p>${one}</p>`)}`);
+    spoken = place();
+    spoken.textContent = waiting.join("\n");
     waiting = [];
-    telling = setTimeout(() => patch(region, html``), TOLD_MS);
+    telling = setTimeout(hush, TOLD_MS);
   }, WRITE_MS);
 }
