@@ -1,60 +1,15 @@
-// Tests of `readRepo` and `readRepos`, with made-up repos and a false `bun` and `npx`.
+// Tests of `readRepo` and `readRepos`, with made-up repos and a false `issue-flow`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { programsOf } from "../dist/programs.js";
 import { readRepo, readRepos } from "../dist/repos.js";
+import { sandbox } from "./fake-flow.mjs";
 
 const fixture = (name) =>
   readFileSync(new URL(`fixtures/${name}.json`, import.meta.url), "utf8");
 
-// The false runner writes its arguments in the repo and then runs `answer.sh` there.
-const RUNNER = `#!/bin/sh
-printf '%s\\n' "$(basename "$0")" "$@" > args.txt
-. ./answer.sh
-`;
-
-function sandbox(context) {
-  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "topics-board-repos-")));
-  context.after(() => rmSync(tmp, { recursive: true, force: true }));
-  const bin = join(tmp, "bin");
-  mkdirSync(bin);
-  for (const name of ["bun", "npx"]) {
-    writeFileSync(join(bin, name), RUNNER, { mode: 0o755 });
-  }
-  const env = { HOME: join(tmp, "home"), PATH: `${bin}:/usr/bin:/bin` };
-  return {
-    tmp,
-    programs: programsOf(env),
-    repo(name, answer, runner = {}) {
-      const path = join(tmp, name);
-      mkdirSync(join(path, ".agents"), { recursive: true });
-      mkdirSync(join(path, "docs", "topics"), { recursive: true });
-      writeFileSync(join(path, "answer.json"), answer);
-      writeFileSync(join(path, "answer.sh"), "cat answer.json\n");
-      const data = {
-        runner: "bun",
-        tools: { "@ramon-sg/issue-flow": "0.10.0" },
-        ...runner,
-      };
-      writeFileSync(join(path, ".agents/runner.json"), JSON.stringify(data));
-      return path;
-    },
-  };
-}
-
-const args = (path) =>
-  readFileSync(join(path, "args.txt"), "utf8").trimEnd().split("\n");
+const args = (path) => JSON.parse(readFileSync(join(path, "args.txt"), "utf8"));
 
 test("of three repos, one moved and one with newer data do not stop the third", async (context) => {
   const s = sandbox(context);
@@ -84,17 +39,81 @@ test("of three repos, one moved and one with newer data do not stop the third", 
   assert.equal(read[2].pendingStubs.length, 1);
 });
 
-test("runs the pinned version with the runner of the repo", async (context) => {
+test("runs the pinned version in the repo, whatever its runner", async (context) => {
   const s = sandbox(context);
-  const tail = ["@ramon-sg/issue-flow@0.10.0", "topics", "list", "--json"];
-  const withBun = s.repo("a", fixture("widgets-v3"));
-  const withNode = s.repo("b", fixture("widgets-v3"), { runner: "node" });
+  const answer = fixture("widgets-v3");
+  const paths = [
+    s.repo("a", answer),
+    s.repo("b", answer, { runner: "node" }),
+    s.repo("c", answer, { runner: "deno" }),
+  ];
 
-  await readRepo("acme/widgets", withBun, s.programs);
-  await readRepo("acme/widgets", withNode, s.programs);
+  for (const path of paths) {
+    const read = await readRepo("acme/widgets", path, s.programs);
+    assert.equal(read.problem, undefined);
+    const [cli, ...rest] = args(path);
+    assert.match(cli, /cache\/topics-board\/issue-flow\/0\.10\.0\//);
+    assert.deepEqual(rest, ["topics", "list", "--json"]);
+  }
+  assert.equal(s.installs().length, 1);
+});
 
-  assert.deepEqual(args(withBun), ["bun", "x", "--bun", ...tail]);
-  assert.deepEqual(args(withNode), ["npx", "--yes", ...tail]);
+test("an install that fails is a problem of its repo only", async (context) => {
+  const s = sandbox(context);
+  const good = s.repo("widgets", fixture("widgets-v3"));
+  await readRepo("acme/widgets", good, s.programs);
+  s.onInstall("exit 1");
+  const bad = s.repo("api", fixture("hosts-only-v2"), {
+    tools: { "@ramon-sg/issue-flow": "0.11.0" },
+  });
+
+  const read = await readRepos(
+    { "acme/api": { path: bad }, "acme/widgets": { path: good } },
+    s.programs,
+  );
+
+  assert.match(read[0].problem, /No se pudo instalar issue-flow 0\.11\.0/);
+  assert.equal(read[1].topics.length, 2);
+});
+
+test("a name that is not valid is left out and told, not the rest", async (context) => {
+  const s = sandbox(context);
+  const read = async (edit) => {
+    const data = JSON.parse(fixture("widgets-v3"));
+    edit(data);
+    const path = s.repo("widgets", JSON.stringify(data));
+    return readRepo("acme/widgets", path, s.programs);
+  };
+  const ids = ({ topics }) => topics.map(({ id }) => id);
+
+  for (const id of ["acme/api:cart", "acme/other", "-x", "a b", "A", ""]) {
+    const one = await read((data) => (data.topics[1].id = id));
+    assert.equal(one.problem, undefined);
+    assert.deepEqual(ids(one), ["list"]);
+    assert.deepEqual(one.rejected, ["topics[1].id"]);
+  }
+
+  const repeated = await read((data) => (data.topics[1].id = "list"));
+  assert.deepEqual(ids(repeated), ["list"]);
+  assert.deepEqual(repeated.rejected, ["topics[1].id"]);
+
+  const group = await read((data) => (data.groups[0].id = "x:y"));
+  assert.deepEqual(group.groups, []);
+  assert.deepEqual(group.rejected, ["groups[0].id"]);
+
+  for (const repo of ["acme", "acme/..", "acme/a/b", "acme/a:b", "a b/c"]) {
+    const one = await read((data) => (data.topics[1].repo = repo));
+    assert.deepEqual(one.rejected, ["topics[1].repo"]);
+  }
+
+  const references = await read((data) => {
+    data.topics[1].waitingFor = ["list", "acme/api:pay", "acme/api:x:y", "B"];
+  });
+  assert.deepEqual(references.topics[1].waitingFor, ["list", "acme/api:pay"]);
+  assert.deepEqual(references.rejected, [
+    "topics[1].waitingFor[2]",
+    "topics[1].waitingFor[3]",
+  ]);
 });
 
 test("version 2 has no branches nor dates", async (context) => {
@@ -139,7 +158,6 @@ test("a runner.json that cannot be used runs nothing and says what to do", async
   const s = sandbox(context);
   const flow = (version) => ({ tools: { "@ramon-sg/issue-flow": version } });
   const cases = [
-    [{ runner: "deno" }, /runner\.json/],
     [{ tools: {} }, /runner\.json/],
     [flow("latest"), /runner\.json/],
     [flow("^0.10.0"), /runner\.json/],
@@ -197,8 +215,12 @@ test("a command that fails, hangs or never stops writing is a problem", async (c
   const s = sandbox(context);
   const cases = [
     [
-      `echo "issue-flow: fetch failed in $PWD: https://me:secret@example.com" >&2; exit 1`,
-      /fetch failed in \.: https:\/\/example\.com/,
+      `printf '\\033[31missue-flow: fetch failed: https://me:p@ss@example.com/x\\007\\n' >&2; echo "at /secret/place" >&2; exit 1`,
+      /: issue-flow: fetch failed: https:\/\/example\.com\/x\. /,
+    ],
+    [
+      `echo "Error: token abc in $PWD" >&2; exit 1`,
+      /^No se pudo leer acme\/widgets\. Corre issue-flow topics list/,
     ],
     ["sleep 30", /tardó/],
     ["yes", /demasiado/],
@@ -213,18 +235,7 @@ test("a command that fails, hangs or never stops writing is a problem", async (c
       maxBytes: 200_000,
     });
     assert.match(read.problem, expected);
+    assert.doesNotMatch(read.problem, /secret|abc|p@ss/);
     assert.ok(Date.now() - started < 10_000);
   }
-});
-
-test("without the runner's program it says which one is missing", async (context) => {
-  const s = sandbox(context);
-  const path = s.repo("widgets", fixture("widgets-v3"));
-
-  const read = await readRepo("acme/widgets", path, {
-    ...s.programs,
-    find: () => null,
-  });
-
-  assert.match(read.problem, /«bun»/);
 });

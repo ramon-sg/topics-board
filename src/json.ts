@@ -3,6 +3,9 @@
 /** A value is not what it should be; the message is where it is, as `topics[1].state`. */
 export class ShapeError extends Error {}
 
+/** A name is not valid. What it names can be left out without losing the rest. */
+export class NameError extends ShapeError {}
+
 /** Reads a value; `at` is where it is. Throws ShapeError if it is not what it should. */
 export type Reader<T> = (value: unknown, at: string) => T;
 
@@ -140,5 +143,45 @@ export function listOf<T>(read: Reader<T>): Reader<T[]> {
     if (!Array.isArray(value)) throw new ShapeError(at);
 
     return value.map((item, index) => read(item, `${at}[${index}]`));
+  };
+}
+
+/**
+ * A reader of a list that leaves out the items with a name that is not valid. Any other
+ * thing wrong in them is still an error.
+ * @param read - Reads each item.
+ * @param rejected - Where to add the place of each name that is not valid.
+ * @returns The reader.
+ * @example namedListOf(slug, rejected)(["list", "a b"], "ids") // ["list"]
+ */
+export function namedListOf<T>(
+  read: Reader<T>,
+  rejected: string[],
+): Reader<T[]> {
+  return (value, at) =>
+    listOf((item, place) => {
+      try {
+        return [read(item, place)];
+      } catch (error) {
+        if (!(error instanceof NameError)) throw error;
+        rejected.push(error.message);
+
+        return [];
+      }
+    })(value, at).flat();
+}
+
+/**
+ * A reader of a text with the form of a name.
+ * @param form - What it has to match.
+ * @returns The reader.
+ * @example nameOf(/^[a-z]+$/u)("list", "topics[0].id") // "list"
+ */
+export function nameOf(form: RegExp): Reader<string> {
+  return (value, at) => {
+    const name = text(value, at);
+    if (!form.test(name)) throw new NameError(at);
+
+    return name;
   };
 }

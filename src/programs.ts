@@ -111,23 +111,39 @@ export interface Programs {
   env: NodeJS.ProcessEnv;
 }
 
-/** Variables that would make git or `issue-flow` look at another repo. */
-const OTHER_REPO = ["GH_REPO", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
+/**
+ * Variables that are not passed on: they make git or `issue-flow` look at another repo, or
+ * node and bun load other code.
+ */
+const NOT_PASSED = [
+  "GH_REPO",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "NODE_OPTIONS",
+  "BUN_OPTIONS",
+];
 
 /**
  * The programs of an environment. What they run is looked for in the usual places too, since
- * the panel may start with a bare `PATH`; nothing asks for a password.
+ * the panel may start with a bare `PATH`; nothing asks for a password. The node or bun that
+ * runs the panel is preferred: a shim would choose the version of the folder it runs in.
  * @param env - The environment of the panel.
  * @returns How to find them and what to run them with.
  * @example programsOf(process.env).find("git")
  */
 export function programsOf(env: NodeJS.ProcessEnv): Programs {
   const kept = Object.entries(env).filter(
-    ([name]) => !OTHER_REPO.includes(name),
+    ([name]) => !NOT_PASSED.includes(name),
   );
 
+  const own = process.versions.bun === undefined ? "node" : "bun";
+
   return {
-    find: (name) => findProgram(name, env),
+    find: (name) =>
+      name === own && isProgram(process.execPath)
+        ? process.execPath
+        : findProgram(name, env),
     env: {
       ...Object.fromEntries(kept),
       PATH: [env.PATH, ...knownFolders("gh", env)]

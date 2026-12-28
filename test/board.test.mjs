@@ -65,6 +65,7 @@ const repo = (topics, more = {}) => ({
   concessions: [],
   pendingStubs: [],
   problems: 0,
+  rejected: [],
   warnings: 0,
   ...more,
 });
@@ -106,6 +107,7 @@ const input = (repos, more = {}) => ({
     repoProblems: {},
   },
   now: NOW,
+  home: "/home/ana",
   ...more,
 });
 
@@ -157,17 +159,27 @@ test("a merged topic with its worktree or its terminal open is to close", () => 
 
   const byWorktree = cardOf(done, checkouts([worktree("feat/list")]));
   const byTerminal = cardOf(done, { workspaces: [terminal] });
-  const stages = cardOf(
-    topic("list", "in-progress", { prs: [merged()] }),
-    checkouts([worktree("feat/list")]),
-  );
+  const discarded = cardOf(topic("list", "discarded"), {
+    workspaces: [terminal],
+  });
 
-  for (const card of [byWorktree, byTerminal, stages]) {
+  for (const card of [byWorktree, byTerminal, discarded]) {
     assert.deepEqual(place(card), ["yours", "to-close"]);
   }
   assert.equal(byWorktree.steps.closed, false);
   assert.deepEqual(place(cardOf(done)), ["done", null]);
   assert.equal(cardOf(done).steps.closed, true);
+});
+
+test("a merged PR with its issue still open is being worked on", () => {
+  const card = cardOf(topic("list", "in-progress", { prs: [merged()] }), {
+    ...checkouts([worktree("feat/list")]),
+    workspaces: [{ ref: "w:1", title: "list", cwd: "/work/widgets" }],
+  });
+
+  assert.deepEqual(place(card), ["working", null]);
+  assert.equal(card.steps.merged, true);
+  assert.equal(card.steps.closed, false);
 });
 
 test("what is not of the topic does not make it to close", () => {
@@ -247,13 +259,12 @@ test("a free topic is next and can start; one being started cannot", () => {
     starting: new Set(["acme/widgets:list"]),
   });
   const open = cardOf(topic("list"), { sessions: [session({ name: "list" })] });
-  const odd = cardOf(topic("-x y"));
 
   assert.deepEqual(place(free), ["next", null]);
   assert.equal(free.canStart, true);
   assert.equal(starting.section, "working");
   assert.equal(starting.starting, true);
-  for (const card of [starting, open, odd]) assert.equal(card.canStart, false);
+  for (const card of [starting, open]) assert.equal(card.canStart, false);
 });
 
 test("blocked, unread and discarded topics go where they belong", () => {
@@ -297,6 +308,30 @@ test("a topic of another repo is shown once, in the group of its main repo", () 
   assert.equal(card.repo, "acme/api");
   assert.equal(card.group, "acme/widgets:shop");
   assert.deepEqual(board.problems, []);
+});
+
+test("the key of a topic always starts with the repo that lists it", () => {
+  const { cards } = buildBoard(
+    input([
+      repo([topic("acme/api:list")]),
+      repo([topic("list")], { repo: "acme/api" }),
+    ]),
+  );
+
+  assert.deepEqual(
+    cards.map(({ key }) => key),
+    ["acme/widgets:acme/api:list", "acme/api:list"],
+  );
+});
+
+test("what was left out of a repo is told", () => {
+  const { problems } = buildBoard(
+    input([repo([topic("list")], { rejected: ["topics[1].id"] })]),
+  );
+
+  assert.equal(problems.length, 1);
+  assert.equal(problems[0].unread, false);
+  assert.match(problems[0].text, /1.*topics\[1\]\.id.*issue-flow topics check/);
 });
 
 test("a finished group is told apart, and one still to close is not finished", () => {
@@ -373,6 +408,45 @@ test("the slots count what is in progress and what is starting, once each", () =
   );
 
   assert.deepEqual(board.slots, { used: 4, total: 10 });
+});
+
+test("a topic with an issue uses a slot only while its session is alive", () => {
+  const topics = [
+    topic("a", "with-issue"),
+    topic("b", "with-issue"),
+    topic("c", "with-issue"),
+    topic("d"),
+  ];
+  const { slots } = buildBoard(
+    input([repo(topics)], {
+      sessions: ["a", "b", "d"].map((name) => session({ name })),
+      starting: new Set(["acme/widgets:b"]),
+    }),
+  );
+
+  assert.equal(slots.used, 2);
+});
+
+test("the home folder is shown as ~ in everything the board carries", () => {
+  const base = input([
+    { repo: "acme/gone", problem: "Falta /home/ana/gone, no /home/anabel." },
+    repo([topic("list", "free", { summary: "Lee file:///home/ana/x" })]),
+  ]);
+  base.config.repoProblems = {
+    "acme/bad": "En /home/ana/.config/agent-kitchen/board.json, mal.",
+  };
+
+  const { problems, cards } = buildBoard(base);
+
+  assert.deepEqual(
+    problems.map(({ text }) => text),
+    [
+      "En ~/.config/agent-kitchen/board.json, mal.",
+      "Falta ~/gone, no /home/anabel.",
+    ],
+  );
+  assert.equal(cards[0].summary, "Lee file://~/x");
+  assert.equal(cards[0].issue, null);
 });
 
 test("one session serves one topic, and the newest of a topic wins", () => {

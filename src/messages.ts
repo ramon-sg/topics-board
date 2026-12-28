@@ -29,7 +29,7 @@ Opciones:
     noRunner: (repo: string): string =>
       `${repo} no tiene .agents/runner.json. Créalo con agent-kitchen apply en ese repo.`,
     badRunner: (repo: string): string =>
-      `El .agents/runner.json de ${repo} no sirve: «runner» tiene que ser "bun" o "node", y @ramon-sg/issue-flow, una versión exacta. Arréglalo con agent-kitchen apply en ese repo.`,
+      `El .agents/runner.json de ${repo} no fija una versión exacta de @ramon-sg/issue-flow. Arréglalo con agent-kitchen apply en ese repo.`,
     oldFlow: (repo: string, version: string, oldest: string): string =>
       `${repo} usa issue-flow ${version} y el panel necesita ${oldest} o posterior. Actualízalo con agent-kitchen apply en ese repo.`,
     noProgram: (repo: string, name: string): string =>
@@ -38,8 +38,12 @@ Opciones:
       `Leer ${repo} tardó demasiado. Revisa la conexión y vuelve a intentar.`,
     tooMuch: (repo: string): string =>
       `issue-flow escribió demasiado al leer ${repo}. Prueba issue-flow topics list en ese repo.`,
+    installFailed: (repo: string, version: string): string =>
+      `No se pudo instalar issue-flow ${version}, que hace falta para leer ${repo}. Revisa la conexión y que npm funcione.`,
     failed: (repo: string, reason: string): string =>
-      `No se pudo leer ${repo}: ${reason || "issue-flow falló sin decir por qué"}. Prueba issue-flow topics list en ese repo.`,
+      `No se pudo leer ${repo}${reason && `: ${reason}`}. Corre issue-flow topics list en ese repo para ver más.`,
+    rejected: (count: number, first: string): string =>
+      `Quedó fuera lo que tiene un nombre que no sirve o repetido: ${count}, desde «${first}». Míralo con issue-flow topics check en ese repo.`,
     notJson: (repo: string): string =>
       `issue-flow no devolvió un JSON válido al leer ${repo}. Prueba issue-flow topics list --json en ese repo.`,
     badShape: (repo: string, field: string): string =>

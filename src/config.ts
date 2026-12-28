@@ -97,8 +97,9 @@ const PAUSE_MS = 50;
  * The home folder.
  * @param env - The environment.
  * @returns It.
+ * @example homeOf({ HOME: "/home/ana" }) // "/home/ana"
  */
-function homeOf(env: NodeJS.ProcessEnv): string {
+export function homeOf(env: NodeJS.ProcessEnv): string {
   return env.HOME || homedir();
 }
 

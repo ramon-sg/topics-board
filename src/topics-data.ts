@@ -8,6 +8,9 @@ import {
   link,
   listOf,
   moment,
+  NameError,
+  namedListOf,
+  nameOf,
   object,
   oneOf,
   orNull,
@@ -18,6 +21,21 @@ import {
 /** The versions of the data the panel reads. Version 3 adds the branch and dates of PRs. */
 // oxlint-disable-next-line eslint/no-magic-numbers -- the numbers are what this constant names
 export const DATA_VERSIONS = [2, 3] as const;
+
+/** How an id is written. */
+const SLUG = "[a-z0-9]+(?:-[a-z0-9]+)*";
+
+/** How a repo is written: `owner/name`. */
+const REPO = String.raw`[\w-]+\/(?!\.{1,2}(?:$|:))[\w.-]+`;
+
+/** Reads the id of a topic or a group, or the name of a concession. */
+const slug = nameOf(new RegExp(`^${SLUG}$`, "u"));
+
+/** Reads the name of a repo. */
+const repoName = nameOf(new RegExp(`^${REPO}$`, "u"));
+
+/** Reads how a topic is named: by its id or, from another repo, `owner/name:id`. */
+const reference = nameOf(new RegExp(`^(?:${REPO}:)?${SLUG}$`, "u"));
 
 /** Where a topic stands, as `issue-flow` works it out from GitHub. */
 const STATES = [
@@ -137,6 +155,8 @@ export interface TopicsData {
   pendingStubs: Stub[];
   /** How many things are badly written in its topics. */
   problems: number;
+  /** Where each name that is not valid or is repeated is; what it names was left out. */
+  rejected: string[];
   /** How many warnings it gave. */
   warnings: number;
 }
@@ -183,24 +203,34 @@ function prOf(version: TopicsData["dataVersion"]): Reader<TopicPr> {
 /**
  * A reader of the topics of a version of the data.
  * @param version - Its PRs depend on it.
+ * @param rejected - Where to add the names that are not valid.
  * @returns The reader.
  */
-function topicOf(version: TopicsData["dataVersion"]): Reader<Topic> {
+function topicOf(
+  version: TopicsData["dataVersion"],
+  rejected: string[],
+): Reader<Topic> {
+  const references = namedListOf(reference, rejected);
+  const seen = new Set<string>();
+
   return (value, at) => {
     const topic = object(value, at);
+    const id = slug(topic.id, `${at}.id`);
+    if (seen.has(id)) throw new NameError(`${at}.id`);
+    seen.add(id);
 
     return {
-      id: text(topic.id, `${at}.id`),
-      group: orNull(text)(topic.group, `${at}.group`),
+      id,
+      group: orNull(slug)(topic.group, `${at}.group`),
       title: text(topic.title, `${at}.title`),
       summary: text(topic.summary, `${at}.summary`),
-      repo: text(topic.repo, `${at}.repo`),
+      repo: repoName(topic.repo, `${at}.repo`),
       doneWhen: text(topic.doneWhen, `${at}.doneWhen`),
       state: oneOf(STATES)(topic.state, `${at}.state`),
       issue: orNull(issueOf)(topic.issue, `${at}.issue`),
       prs: listOf(prOf(version))(topic.prs, `${at}.prs`),
-      waitingFor: listOf(text)(topic.waitingFor, `${at}.waitingFor`),
-      unblocks: listOf(text)(topic.unblocks, `${at}.unblocks`),
+      waitingFor: references(topic.waitingFor, `${at}.waitingFor`),
+      unblocks: references(topic.unblocks, `${at}.unblocks`),
     };
   };
 }
@@ -217,7 +247,7 @@ const groupOf: Reader<TopicGroup> = (value, at) => {
   const lines = object(group.guidelines, inside);
 
   return {
-    id: text(group.id, `${at}.id`),
+    id: slug(group.id, `${at}.id`),
     title: text(group.title, `${at}.title`),
     goal: text(group.goal, `${at}.goal`),
     outOfScope: text(group.outOfScope, `${at}.outOfScope`),
@@ -243,7 +273,7 @@ const revisitOf: Reader<Revisit> = (value, at) => {
   const kinds = ["topic", "date", "signal"] as const;
   const kind = oneOf(kinds)(revisit.kind, `${at}.kind`);
   if (kind === "topic") {
-    return { kind, id: text(revisit.id, `${at}.id`), reason };
+    return { kind, id: reference(revisit.id, `${at}.id`), reason };
   }
 
   if (kind === "date") {
@@ -263,9 +293,9 @@ const concessionOf: Reader<Concession> = (value, at) => {
   const one = object(value, at);
 
   return {
-    slug: text(one.slug, `${at}.slug`),
+    slug: slug(one.slug, `${at}.slug`),
     title: text(one.title, `${at}.title`),
-    topic: text(one.topic, `${at}.topic`),
+    topic: reference(one.topic, `${at}.topic`),
     issue: count(one.issue, `${at}.issue`),
     pr: count(one.pr, `${at}.pr`),
     status: oneOf(["open", "paid"])(one.status, `${at}.status`),
@@ -274,7 +304,7 @@ const concessionOf: Reader<Concession> = (value, at) => {
     meanwhile: text(one.meanwhile, `${at}.meanwhile`),
     revisit: revisitOf(one.revisit, `${at}.revisit`),
     due: flag(one.due, `${at}.due`),
-    repo: text(one.repo, `${at}.repo`),
+    repo: repoName(one.repo, `${at}.repo`),
   };
 };
 
@@ -289,8 +319,8 @@ const stubOf: Reader<Stub> = (value, at) => {
 
   return {
     path: text(stub.path, `${at}.path`),
-    consumer: text(stub.consumer, `${at}.consumer`),
-    provider: text(stub.provider, `${at}.provider`),
+    consumer: reference(stub.consumer, `${at}.consumer`),
+    provider: reference(stub.provider, `${at}.provider`),
   };
 };
 
@@ -307,15 +337,26 @@ export function topicsData(
   version: TopicsData["dataVersion"],
 ): TopicsData {
   const things = listOf((value: unknown) => value);
+  const rejected: string[] = [];
 
   return {
     dataVersion: version,
     repo: text(data.repo, "repo"),
-    groups: listOf(groupOf)(data.groups, "groups"),
-    topics: listOf(topicOf(version))(data.topics, "topics"),
-    concessions: listOf(concessionOf)(data.concessions, "concessions"),
-    pendingStubs: listOf(stubOf)(data.pendingStubs, "pendingStubs"),
+    groups: namedListOf(groupOf, rejected)(data.groups, "groups"),
+    topics: namedListOf(topicOf(version, rejected), rejected)(
+      data.topics,
+      "topics",
+    ),
+    concessions: namedListOf(concessionOf, rejected)(
+      data.concessions,
+      "concessions",
+    ),
+    pendingStubs: namedListOf(stubOf, rejected)(
+      data.pendingStubs,
+      "pendingStubs",
+    ),
     problems: things(data.problems, "problems").length,
+    rejected,
     warnings: things(data.warnings, "warnings").length,
   };
 }

@@ -3,11 +3,12 @@
  * even the time. The board goes to the page, so it has no folder of this computer nor
  * anything of the sessions that are not of a topic.
  */
+import { withoutHome } from "./home.js";
 import { messages } from "./messages.js";
 import {
   findPlaces,
+  keyOf,
   listTopics,
-  topicKey,
   type BoardInput,
   type Listed,
   type Place,
@@ -165,9 +166,6 @@ export interface Board {
 /** The label of the issues no agent takes. */
 const HUMAN_LABEL = "needs-human";
 
-/** An id that can go in a command. */
-const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
-
 /** The page of a session. */
 const SESSION_URL = "https://claude.ai/code/";
 
@@ -191,21 +189,20 @@ interface Situation {
 }
 
 /**
- * Whether a topic is finished and something of it is still open here. With the issue still
- * open its terminal does not count: the next stage may be using it.
+ * Whether a topic is over and something of it is still open here. A merged PR is not enough:
+ * with the issue open there are stages left, and closing would end their work.
  * @param listed - The topic.
  * @param place - What this computer has of it.
  * @returns True if so; always false with data of version 2, which has no branches.
  */
 function isToClose(listed: Listed, place: Place | undefined): boolean {
   const { data, topic } = listed;
-  if (data.dataVersion === 2 || topic.state === "discarded") return false;
+  const isOver = topic.state === "done" || topic.state === "discarded";
+  if (data.dataVersion === 2 || !isOver) return false;
   if (topic.prs.some(({ state }) => state === "OPEN")) return false;
 
   // NOTE: without an open PR, the worktree of the place is the one of a merged PR.
-  return (
-    !!place?.worktree || (topic.state === "done" && place?.workspace != null)
-  );
+  return !!place?.worktree || place?.workspace != null;
 }
 
 /**
@@ -337,7 +334,7 @@ function cardOf(
     id,
     mainRepo: data.repo,
     repo,
-    group: topic.group === null ? null : topicKey(data.repo, topic.group),
+    group: topic.group === null ? null : keyOf(data.repo, topic.group),
     title: topic.title || id,
     summary: topic.summary,
     doneWhen: topic.doneWhen,
@@ -345,12 +342,7 @@ function cardOf(
     state,
     needsHuman,
     starting,
-    canStart:
-      state === "free" &&
-      !needsHuman &&
-      !starting &&
-      !place?.session &&
-      SLUG.test(id),
+    canStart: state === "free" && !needsHuman && !starting && !place?.session,
     issue,
     prs: prs.map(({ number, url, state: stage, draft, attention }) => ({
       number,
@@ -405,7 +397,7 @@ function progressOf(cards: Card[]): Progress {
  */
 function groupsOf(data: RepoData, cards: Card[]): BoardGroup[] {
   return data.groups.map((group) => {
-    const key = topicKey(data.repo, group.id);
+    const key = keyOf(data.repo, group.id);
     const progress = progressOf(cards.filter((card) => card.group === key));
 
     return {
@@ -446,7 +438,7 @@ function concessionsOf(
   const found = new Map<string, { one: Concession; from: string }>();
   for (const own of [true, false]) {
     for (const entry of listed.filter((each) => each.own === own)) {
-      const key = topicKey(entry.one.repo, entry.one.slug).toLowerCase();
+      const key = keyOf(entry.one.repo, entry.one.slug).toLowerCase();
       if (!found.has(key)) found.set(key, entry);
     }
   }
@@ -456,7 +448,7 @@ function concessionsOf(
     const { revisit } = one;
 
     return {
-      key: topicKey(one.repo, one.slug),
+      key: keyOf(one.repo, one.slug),
       repo: one.repo,
       group: groupOf(topic.key),
       topic,
@@ -499,16 +491,30 @@ function problemsOf(input: BoardInput): BoardProblem[] {
 
   const read = input.repos.flatMap((data) => {
     if ("problem" in data) return [];
-    const { repo, problems, warnings } = data;
-    const { badTopics, warnings: warned } = messages.repos;
+    const { repo, problems, rejected, warnings } = data;
+    const { badTopics, rejected: leftOut, warnings: warned } = messages.repos;
 
     return [
+      ...rejected.slice(0, 1).map((at) => leftOut(rejected.length, at)),
       ...(problems > 0 ? [badTopics(problems)] : []),
       ...(warnings > 0 ? [warned(warnings)] : []),
     ].map((text) => ({ repo, unread: false, text }));
   });
 
   return [...settings, ...unread, ...read];
+}
+
+/**
+ * Whether a topic uses a slot, apart from those being started. One with an issue only does while its session is alive.
+ * @param card - The topic.
+ * @returns True if so.
+ */
+function usesSlot(card: Card): boolean {
+  const { state, session } = card;
+
+  return (
+    state === "in-progress" || (state === "with-issue" && session !== null)
+  );
 }
 
 /**
@@ -533,7 +539,8 @@ export function buildBoard(input: BoardInput): Board {
    * @returns Its key and title.
    */
   const find: FindTopic = (repo, id) => {
-    const key = topicKey(repo, id);
+    // NOTE: a topic of another repo is named `owner/name:id`, which is its key.
+    const key = id.includes(":") ? id : keyOf(repo, id);
     const known = byKey.get(key.toLowerCase());
 
     return {
@@ -555,13 +562,13 @@ export function buildBoard(input: BoardInput): Board {
    */
   const groupOf = (key: string): string | null => groupByCard.get(key) ?? null;
 
-  const inProgress = cards.filter(({ state }) => state === "in-progress");
+  // NOTE: one being started counts even if its repo could not be read this time.
   const used = new Set([
-    ...inProgress.map(({ key }) => key),
+    ...cards.filter(usesSlot).map(({ key }) => key),
     ...input.starting,
   ]);
 
-  return {
+  const board: Board = {
     readAt: input.now.toISOString(),
     slots: { used: used.size, total: input.config.slots },
     moreWaitingThanWorking:
@@ -586,4 +593,6 @@ export function buildBoard(input: BoardInput): Board {
     ),
     problems: problemsOf(input),
   };
+
+  return withoutHome(board, input.home);
 }

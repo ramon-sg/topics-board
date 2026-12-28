@@ -29,6 +29,8 @@ export interface BoardInput {
   starting: ReadonlySet<string>;
   config: Config;
   now: Date;
+  /** The home folder, as `homeOf` gives it: the board shows it as `~`. */
+  home: string;
 }
 
 /** Where a topic is on this computer. */
@@ -65,14 +67,14 @@ const CLAIMS: ReadonlyArray<ReadonlyArray<Topic["state"]>> = [
 ];
 
 /**
- * The key of a topic.
+ * The key of something a repo lists: a topic, a group or a concession.
  * @param repo - The repo that lists it.
- * @param id - Its id there, or `owner/name:id` if it is of another one.
+ * @param id - Its id there, whatever it has: it never takes the key of another repo.
  * @returns It.
- * @example topicKey("acme/widgets", "list") // "acme/widgets:list"
+ * @example keyOf("acme/widgets", "list") // "acme/widgets:list"
  */
-export function topicKey(repo: string, id: string): string {
-  return id.includes(":") ? id : `${repo}:${id}`;
+export function keyOf(repo: string, id: string): string {
+  return `${repo}:${id}`;
 }
 
 /**
@@ -90,7 +92,7 @@ export function listTopics(
     "problem" in data
       ? []
       : data.topics.map((topic) => ({
-          key: topicKey(data.repo, topic.id),
+          key: keyOf(data.repo, topic.id),
           data,
           topic,
           repo: repoKey(known, topic.repo) ?? topic.repo,
