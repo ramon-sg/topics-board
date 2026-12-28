@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { systemProcesses } from "../dist/system-processes.js";
 import { programsOf } from "../dist/programs.js";
@@ -34,6 +34,28 @@ test("gives the folder and the parent of each process", async (context) => {
     await systemProcesses(programs).commandOf(child.pid),
     /setInterval/,
   );
+});
+
+test("gives the real program of one started by a link", async (context) => {
+  const s = sandbox(context);
+  const link = join(s.tmp, "other name");
+  symlinkSync(realpathSync(process.execPath), link);
+  const child = spawn(link, ["-e", "setInterval(() => {}, 1000)"], {
+    stdio: "ignore",
+  });
+  context.after(() => child.kill("SIGKILL"));
+  await once(child, "spawn");
+  const programs = { ...s.programs, find: () => lsof };
+  const { executablesOf } = systemProcesses(programs);
+  const gone = 99_999_999;
+
+  const found = await executablesOf([child.pid, gone]);
+
+  assert.ok(found.get(child.pid).includes(realpathSync(process.execPath)));
+  assert.equal(found.has(gone), false);
+  assert.equal((await executablesOf([])).size, 0);
+  const none = systemProcesses({ ...programs, find: () => "/nonexistent" });
+  assert.equal((await none.executablesOf([child.pid])).size, 0);
 });
 
 test("one that ended and nobody collected is not there", async (context) => {

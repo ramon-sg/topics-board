@@ -131,7 +131,13 @@ export class Reader {
 
   readonly #repos = new Map<string, Reading>();
 
+  /** The reads of each repo, by its name and its checkout. */
+  readonly #repoTurns = new Map<string, Turns<RepoData | RepoProblem>>();
+
   #config: Config | null = null;
+
+  /** How many times the settings were written from here. */
+  #writes = 0;
 
   #settingsProblem: string | null = null;
 
@@ -219,19 +225,43 @@ export class Reader {
   }
 
   /**
-   * Reads everything again for an action: nothing read before the call is used, but for the
-   * other repos that cannot be read now, whose topics still take their slots.
+   * Reads again what an action needs: the repo of the topic and all that is on this computer,
+   * nothing of it from before the call. Of the other repos the last good reading is used, for
+   * the slots and worktrees their topics take. One that was never read nor failed is waited
+   * for, once: until then nobody knows what its topics take.
    * @param repo - The one that lists the topic, which has to be read.
    * @returns What was read.
    * @throws UnreadError if that repo could not be read; ConfigError if the settings cannot.
    * @example await reader.fresh("acme/widgets")
    */
   async fresh(repo: string): Promise<BoardInput> {
-    const input = await this.#full.fresh();
-    const problem = this.#repos.get(repo)?.problem;
-    if (problem) throw new UnreadError(problem.problem);
+    const { repos } = this.#readConfig();
+    const path = repos[repo]?.path;
+    const [read] = await Promise.all([
+      path === undefined ? null : this.#turnsOf(repo, path).fresh(),
+      this.#local.fresh(),
+      ...Object.entries(repos)
+        .filter(([other]) => other !== repo && !this.#repos.has(other))
+        .map(async ([other, { path: checkout }]) =>
+          this.#turnsOf(other, checkout).shared(),
+        ),
+    ]);
 
-    return input;
+    if (read !== null && "problem" in read) throw new UnreadError(read.problem);
+    const config = this.#config ?? this.#readConfig();
+    this.#settle(config);
+    this.publish();
+
+    return this.#input(config);
+  }
+
+  /**
+   * Reads a repo and this computer again in the background. What fails is in the state.
+   * @param repo - Its name.
+   * @example reader.readRepoSoon("acme/widgets")
+   */
+  readRepoSoon(repo: string): void {
+    void endsWithin(this.fresh(repo), 0);
   }
 
   /**
@@ -264,6 +294,7 @@ export class Reader {
    * @example reader.showConfig(await updateConfig(env, { slots: 4 }))
    */
   showConfig(config: Config): void {
+    this.#writes += 1;
     this.#config = config;
     this.#settingsProblem = null;
     this.publish();
@@ -344,7 +375,7 @@ export class Reader {
       await Promise.all([
         this.#local.fresh(),
         ...Object.entries(repos).map(async ([repo, { path }]) => {
-          this.#land(repo, path, await this.#sources.repo(repo, path));
+          await this.#turnsOf(repo, path).fresh();
           this.publish();
         }),
       ]);
@@ -360,11 +391,42 @@ export class Reader {
       if (repos[repo] === undefined) this.#repos.delete(repo);
     }
 
+    const used = new Set(
+      Object.entries(repos).map(([repo, { path }]) => `${repo}\n${path}`),
+    );
+
+    for (const [key, turns] of this.#repoTurns) {
+      if (!used.has(key) && !turns.isRunning) this.#repoTurns.delete(key);
+    }
+
     const config = this.#config ?? this.#readConfig();
     this.#settle(config);
     this.publish();
 
     return this.#input(config);
+  }
+
+  /**
+   * The reads of a repo, never two at once: an action does not wait for those of the others.
+   * @param repo - Its name.
+   * @param path - Its checkout.
+   * @returns Them. Each one keeps what it gives.
+   */
+  #turnsOf(repo: string, path: string): Turns<RepoData | RepoProblem> {
+    const key = `${repo}\n${path}`;
+    const known = this.#repoTurns.get(key);
+    if (known !== undefined) return known;
+
+    const turns = new Turns(async () => {
+      const read = await this.#sources.repo(repo, path);
+      this.#land(repo, path, read);
+
+      return read;
+    });
+
+    this.#repoTurns.set(key, turns);
+
+    return turns;
   }
 
   /**
@@ -387,13 +449,15 @@ export class Reader {
   /** Reads what is on this computer. Throws ConfigError if the settings cannot be used. */
   async #readLocal(): Promise<void> {
     const config = this.#readConfig();
+    const writes = this.#writes;
     const { checkouts, sessions, workspaces } = this.#sources;
     await Promise.all([
       (async () => {
         this.#worktrees = await checkouts(config.repos);
         this.#sessions = sessions();
         // NOTE: with its worktrees, or a new repo would show for a moment without them.
-        this.#config = config;
+        // NOTE: and not over settings that were written since these were read.
+        if (writes === this.#writes) this.#config = config;
         this.publish();
       })(),
       (async () => {
@@ -407,7 +471,7 @@ export class Reader {
       })(),
     ]);
 
-    this.#settle(config);
+    this.#settle(this.#config ?? config);
     this.publish();
   }
 

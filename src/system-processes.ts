@@ -22,6 +22,11 @@ export interface Processes {
   list: () => Promise<SystemProcess[]>;
   /** The whole command of one; null if it is not there. */
   commandOf: (pid: number) => Promise<string | null>;
+  /**
+   * The files with code that each one has open, its real program among them whatever the name
+   * it was run by. One that is gone, or that cannot be told, is not there.
+   */
+  executablesOf: (pids: readonly number[]) => Promise<Map<number, string[]>>;
 }
 
 const LIMITS = { timeoutMs: 20_000, maxBytes: 32_000_000 };
@@ -66,19 +71,21 @@ function pathOf(written: string): string {
 }
 
 /**
- * Reads the folders.
- * @param output - Of `lsof -Fpn`: a line for the pid and another for its folder.
- * @returns The folder of each process.
+ * Reads the files of each process.
+ * @param output - Of `lsof -Fpn`: a line for the pid and another for each file.
+ * @returns Their paths.
  */
-function foldersIn(output: string): Map<number, string> {
-  const folders = new Map<number, string>();
+function filesIn(output: string): Map<number, string[]> {
+  const files = new Map<number, string[]>();
   let pid = 0;
   for (const line of output.split("\n")) {
     if (line.startsWith("p")) pid = Number(line.slice(1));
-    if (line.startsWith("n")) folders.set(pid, pathOf(line.slice(1)));
+    if (line.startsWith("n")) {
+      files.set(pid, [...(files.get(pid) ?? []), pathOf(line.slice(1))]);
+    }
   }
 
-  return folders;
+  return files;
 }
 
 /**
@@ -95,27 +102,24 @@ export function systemProcesses(programs: Programs): Processes {
   };
 
   const ps = "/bin/ps";
+  const lsof = programs.find("lsof") ?? LSOF;
 
   return {
     list: async () => {
       const user = String(process.getuid?.() ?? "");
       const [folders, all] = await Promise.all([
-        run(
-          programs.find("lsof") ?? LSOF,
-          ["-w", "-a", "-u", user, "-d", "cwd", "-Fpn"],
-          options,
-        ),
+        run(lsof, ["-w", "-a", "-u", user, "-d", "cwd", "-Fpn"], options),
         run(ps, ["-axww", "-o", "pid=,ppid=,uid=,comm="], options),
       ]);
 
-      const cwds = foldersIn(folders.stdout);
+      const cwds = filesIn(folders.stdout);
       const found = [...all.stdout.matchAll(LINE)]
         .map(([, pid, ppid, uid, program = ""]) => ({
           pid: Number(pid),
           ppid: Number(ppid),
           uid: Number(uid),
           program: program.trim(),
-          cwd: cwds.get(Number(pid)) ?? null,
+          cwd: cwds.get(Number(pid))?.at(-1) ?? null,
         }))
         .filter(({ program }) => !program.endsWith(ENDED));
 
@@ -138,6 +142,18 @@ export function systemProcesses(programs: Programs): Processes {
       );
 
       return code === 0 ? stdout.trim() : null;
+    },
+    executablesOf: async (pids) => {
+      // NOTE: without a pid, `lsof` would list them all.
+      if (pids.length === 0) return new Map();
+      const { code, stdout } = await run(
+        lsof,
+        ["-w", "-a", "-p", pids.join(","), "-d", "txt", "-Fpn"],
+        options,
+      );
+
+      // NOTE: it ends with 1 if one of them is gone, and tells the others.
+      return code === null ? new Map() : filesIn(stdout);
     },
   };
 }

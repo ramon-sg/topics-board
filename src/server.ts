@@ -195,7 +195,7 @@ class Router {
     this.#events.close();
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
-      this.#actions.idle(),
+      this.#actions.stop(),
       new Promise((resolve) => {
         timer = setTimeout(resolve, STOP_MS);
       }),
@@ -209,15 +209,20 @@ class Router {
   }
 
   /**
-   * Whether a request may be answered. If it does not come from this computer and does not
-   * fit what is known of Tailscale, that is asked again first: it may have started later.
+   * Whether a request may be answered. If it does not come from this computer, what is known
+   * of Tailscale has to be recent; if it does not fit, that is asked again: it may have started
+   * later.
    * @param request - It.
    * @returns False if not.
    */
   async #isAllowed(request: IncomingMessage): Promise<boolean> {
     const { port } = this;
-    if (isAllowed(request, { port, ...this.#owner.known() })) return true;
-    if (isLocalHost(request, port)) return false;
+    if (isLocalHost(request, port)) {
+      return isAllowed(request, { port, tailnetHost: null, owner: null });
+    }
+
+    const known = await this.#owner.current();
+    if (isAllowed(request, { port, ...known })) return true;
     await this.#owner.look();
 
     return isAllowed(request, { port, ...this.#owner.known() });
@@ -413,6 +418,8 @@ class Router {
     const card = await this.#card(encoded);
     this.#assertRunning();
     const answer = await this.#actions.run(name, card);
+    // NOTE: it was waiting for another one when the panel was told to end.
+    if (answer.reason === "stopping") this.#assertRunning();
     const status = answer.reason === "error" ? STATUS.failed : STATUS.conflict;
     sendJson(request, response, answer, answer.ok ? STATUS.ok : status);
   }

@@ -58,6 +58,13 @@ const NAME_LENGTH = 60;
 /** How cmux says it did not carry out an order in time. */
 const LATE = /timed out/iu;
 
+/**
+ * How cmux says that it took no order: it is not running, it lets nobody in without a password
+ * or from outside, or it does not know the command or something it was given.
+ */
+const REFUSED =
+  /^(?:[\w -]{1,40}: ){0,3}(?:socket not found|cmux is not running|failed to connect|connection refused|access denied|authentication (?:required|failed)|invalid password|auth_required|unknown (?:command|method|flag|option)|unexpected argument|method_not_found|invalid_params|invalid argument|--[\w-]+ (?:must be|requires) )/imu;
+
 /** What cmux says if something runs in the terminal to close. */
 const RUNNING = "confirmation_required";
 
@@ -87,12 +94,15 @@ async function order(
 /**
  * Whether cmux refused an order, so it will not be carried out.
  * @param ran - How it ended; null if there is no cmux.
- * @returns False if it ran out of time or is not known.
+ * @returns False if it ran out of time, or if what it says is not known to be a refusal.
  */
 function isRejected(ran: Ran | null): boolean {
   return (
     ran === null ||
-    (ran.stopped === null && ran.code !== null && !LATE.test(ran.stderr))
+    (ran.stopped === null &&
+      ran.code !== null &&
+      REFUSED.test(ran.stderr) &&
+      !LATE.test(ran.stderr))
   );
 }
 

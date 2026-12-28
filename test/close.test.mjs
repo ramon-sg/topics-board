@@ -9,12 +9,14 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { buildBoard } from "../dist/board.js";
 import { closePreview, closeTopic } from "../dist/close.js";
+import { messages } from "../dist/messages.js";
 import { readCheckout } from "../dist/worktrees.js";
 import { config, input, mac, pr, SILENT, TIMES, topic } from "./fake-mac.mjs";
 
@@ -71,7 +73,7 @@ function setup(context, { folder = "wt list" } = {}) {
   /** Starts a process that says when it is ready. */
   const start = async (
     cwd,
-    { stubborn = false, as = program, command = "node server.js" } = {},
+    { stubborn = false, as = program, command = "node server.js", real } = {},
   ) => {
     const code = `${stubborn ? 'process.on("SIGTERM", () => {});' : ""}
       setInterval(() => {}, 1000); console.log("ready");`;
@@ -79,7 +81,7 @@ function setup(context, { folder = "wt list" } = {}) {
       cwd,
       stdio: ["ignore", "pipe", "ignore"],
     });
-    children.push({ child, cwd, program: as, command });
+    children.push({ child, cwd, program: as, command, real });
     await once(child.stdout, "data");
     return child;
   };
@@ -104,6 +106,12 @@ function setup(context, { folder = "wt list" } = {}) {
     commandOf: async (pid) =>
       children.find(({ child }) => child.pid === pid && isUp(child))?.command ??
       null,
+    executablesOf: async (pids) =>
+      new Map(
+        children
+          .filter(({ child }) => pids.includes(child.pid) && isUp(child))
+          .map(({ child, program: name, real = name }) => [child.pid, [real]]),
+      ),
   };
   const signal = (pid, name) => {
     assert.ok(children.some(({ child }) => child.pid === pid));
@@ -342,7 +350,7 @@ stops("a topic with another PR open", "kept", (s) =>
 stops("a topic being started", "kept", (s) =>
   s.setReading({ starting: new Set(["acme/widgets:list"]) }),
 );
-for (const [as, command] of [
+for (const [as, command, real] of [
   ["/home/ana/.local/bin/claude", "claude"],
   ["claude", "claude --resume x"],
   [
@@ -353,11 +361,25 @@ for (const [as, command] of [
   ["node", "node /x/node_modules/@anthropic-ai/claude-code/cli.js -c"],
   ["bun", "bun /x y/node_modules/.bin/claude"],
   ["/Applications/Some.app/Contents/Resources/claude", "claude"],
+  ["node_modules/.bin/claude", "node_modules/.bin/claude --continue"],
+  ["./claude", "./claude -c"],
+  ["../my tools/claude", "../my tools/claude"],
+  ["node", "node node_modules/.bin/claude"],
+  ["node", "node /x/@anthropic-ai/claude-agent-sdk/cli.js --print"],
+  ["bun", "../bin/bun node_modules/@anthropic-ai/claude-agent-sdk/cli.js"],
+  ["cc", "cc -c", "/home/ana/.local/share/claude/versions/2.1.3"],
+  ["cc", "cc", "/home/ana/.local/share/claude/versions/b/2.1/x/MacOS/claude"],
+  ["cc", "cc", "/x/@anthropic-ai/claude-code-darwin-arm64/claude"],
 ]) {
-  stops(`a Claude without its file (${as}: ${command})`, "working", (s) =>
-    s.start(s.wt, { as, command }),
+  stops(
+    `a Claude without its file (${as}: ${command}, ${real})`,
+    "working",
+    (s) => s.start(s.wt, { as, command, real }),
   );
 }
+stops("a process whose executable cannot be read", "working", (s) => {
+  s.processes.executablesOf = async () => new Map();
+});
 test("a program that only names Claude is not one", async (context) => {
   const s = setup(context);
   for (const [as, command] of [
@@ -367,6 +389,8 @@ test("a program that only names Claude is not one", async (context) => {
     ],
     ["node", "node /x/server.js claude"],
     ["vim", "vim notes/claude"],
+    ["cmux", "cmux hooks claude inbox-wait"],
+    ["bin/cmux", "bin/cmux hooks claude spool-forwarder"],
     ["/bin/zsh", "/bin/zsh -c source /home/ana/.claude/shell-snapshots/a.sh"],
   ]) {
     await s.start(s.wt, { as, command });
@@ -438,6 +462,30 @@ stops("a search that takes too long", "dirty", (s) => {
     name === "find" ? join(s.bin, name) : find(name);
   const { close } = s;
   s.close = () => close({ times: { ...TIMES, searchMs: 200 } });
+});
+
+test("the repo inside that stops the closing is named", async (context) => {
+  const s = setup(context);
+  const named = async () => {
+    const paths = [];
+    const reason = await s.close({ onNested: (path) => paths.push(path) });
+    return [reason, ...paths];
+  };
+  ignore(s, "tmp/", "inner");
+  const deep = join(s.wt, "tmp", "ñandú b");
+  mkdirSync(deep, { recursive: true });
+  s.git(s.wt, "clone", s.origin, join(deep, "copy"));
+  assert.deepEqual(await named(), ["dirty", "tmp/ñandú b/copy"]);
+
+  rmSync(join(deep, "copy"), { recursive: true });
+  s.git(s.main, "worktree", "add", "-b", "feat/x", join(s.wt, "inner"));
+  assert.deepEqual(await named(), ["dirty", "inner"]);
+
+  // NOTE: with changes of its own, those are what there is to say.
+  s.git(s.main, "worktree", "remove", "--force", join(s.wt, "inner"));
+  writeFileSync(join(s.wt, "new.txt"), "");
+  assert.deepEqual(await named(), ["dirty"]);
+  assert.match(messages.close.nested("tmp/copy"), /tmp\/copy/);
 });
 
 test("a session that gets busy after the last look is not ended", async (context) => {
@@ -784,6 +832,37 @@ test("its command is read again right before the signal", async (context) => {
   assert.ok(existsSync(s.wt));
 });
 
+test("whenever its pid becomes something else, it gets no signal", async (context) => {
+  // NOTE: each turn is one more look at the processes since the session was ended.
+  for (let turn = 1; turn <= 5; turn += 1) {
+    const s = setup(context);
+    const { flow } = await s.launched();
+    const { list, commandOf } = s.processes;
+    let looks = null;
+    let isOther = false;
+    s.processes.list = async () => {
+      if (looks !== null) looks += 1;
+      if (looks === turn) isOther = true;
+      return list();
+    };
+    s.processes.commandOf = async (pid) =>
+      pid === flow.pid && isOther && s.isUp(flow)
+        ? "vim notes.md"
+        : commandOf(pid);
+    const wrong = [];
+
+    await s.close({
+      signal: (pid, name) => {
+        looks ??= 0;
+        if (pid === flow.pid && isOther) wrong.push(name);
+        process.kill(pid, name);
+      },
+    });
+
+    assert.deepEqual(wrong, [], `look ${turn}`);
+  }
+});
+
 test("one that ends while it is looked at has ended", async (context) => {
   const s = setup(context);
   const { claude, flow } = await s.launched();
@@ -808,6 +887,7 @@ test("one that ends while it is looked at has ended", async (context) => {
         return all;
       },
       commandOf: (pid) => s.processes.commandOf(pid),
+      executablesOf: (pids) => s.processes.executablesOf(pids),
     },
   });
 

@@ -2,9 +2,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mac } from "./fake-mac.mjs";
 
@@ -97,18 +97,18 @@ function serve(context, cli, port) {
   };
   const child = spawn(
     process.execPath,
-    [join(ROOT, cli), "serve", "--port", String(port)],
+    [resolve(ROOT, cli), "serve", "--port", String(port)],
     { env },
   );
   context.after(() => child.kill("SIGKILL"));
   const got = { child, out: "", err: "" };
   child.stdout.on("data", (chunk) => (got.out += chunk));
   child.stderr.on("data", (chunk) => (got.err += chunk));
-  got.end = new Promise((resolve) => child.on("close", resolve));
-  got.ready = new Promise((resolve, reject) => {
+  got.end = new Promise((done) => child.on("close", done));
+  got.ready = new Promise((done, reject) => {
     child.stdout.on("data", () => {
       const url = /http:\/\/127\.0\.0\.1:\d+/.exec(got.out)?.[0];
-      if (url !== undefined) resolve(url);
+      if (url !== undefined) done(url);
     });
     child.on("close", () => reject(new Error(got.err)));
   });
@@ -138,7 +138,7 @@ for (const [cli, signal] of [
 
 test("a busy port ends with 1, says what to do and no other is tried", async (context) => {
   const other = createServer();
-  await new Promise((resolve) => other.listen(0, "127.0.0.1", resolve));
+  await new Promise((done) => other.listen(0, "127.0.0.1", done));
   context.after(() => other.close());
   const { port } = other.address();
   const panel = serve(context, "dist/cli.js", port);
@@ -149,4 +149,17 @@ test("a busy port ends with 1, says what to do and no other is tried", async (co
     panel.err,
     new RegExp(`El puerto ${port} está ocupado.*board\\.json`),
   );
+});
+
+test("a package without its page says so, not that the port is wrong", async (context) => {
+  const s = mac(context);
+  mkdirSync(join(s.tmp, "bundle"));
+  copyFileSync(join(ROOT, "package.json"), join(s.tmp, "package.json"));
+  const cli = join(s.tmp, "bundle", "cli.js");
+  copyFileSync(join(ROOT, "bundle/cli.js"), cli);
+  const panel = serve(context, cli, 0);
+
+  assert.equal(await panel.end, 1);
+  assert.match(panel.err, /^El paquete de topics-board está incompleto/);
+  assert.doesNotMatch(panel.err, /puerto/);
 });

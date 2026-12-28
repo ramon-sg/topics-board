@@ -58,13 +58,16 @@ export class Events {
   }
 
   /**
-   * Keeps a connection open and writes the state in it, now and each time it changes.
+   * Keeps a connection open and writes the state in it, now and each time it changes. One
+   * that is already closed is ignored.
    * @param request - What asks for it.
    * @param response - Where it is written.
    * @throws HttpError if there are too many.
    * @example events.add(request, response)
    */
   add(request: IncomingMessage, response: ServerResponse): void {
+    // NOTE: it left while its access was checked, and nothing would tell that it closes.
+    if (response.destroyed || request.socket.destroyed) return;
     const isHead = request.method === "HEAD";
     if (!isHead && this.#clients.size >= MAX_CLIENTS) {
       throw new HttpError(STATUS.unavailable, messages.server.tooManyClients);

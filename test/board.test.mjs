@@ -365,10 +365,38 @@ test("in progress or with an issue is being worked on", () => {
     place(cardOf(topic("list", "in-progress", { prs: [pr()] }))),
     ["working", null],
   );
-  assert.deepEqual(place(cardOf(topic("list", "with-issue"))), [
-    "working",
-    null,
-  ]);
+});
+
+test("a topic with an issue that nobody works on can be started again", () => {
+  const alone = cardOf(topic("list", "with-issue"));
+  assert.deepEqual([...place(alone), alone.canStart], ["next", null, true]);
+  const merged = { state: "MERGED", mergedAt: "2027-01-10T09:00:00Z" };
+  const before = cardOf(topic("list", "with-issue", { prs: [pr(merged)] }));
+  assert.deepEqual([before.section, before.canStart], ["next", true]);
+
+  for (const [name, card] of [
+    [
+      "a live session",
+      cardOf(topic("list", "with-issue"), {
+        sessions: [session({ name: "list" })],
+      }),
+    ],
+    [
+      "being started",
+      cardOf(topic("list", "with-issue"), {
+        starting: new Set(["acme/widgets:list"]),
+      }),
+    ],
+    ["an open PR", cardOf(topic("list", "with-issue", { prs: [pr()] }))],
+  ]) {
+    assert.deepEqual([card.section, card.canStart], ["working", false], name);
+  }
+
+  const asks = cardOf(topic("list", "with-issue"), {
+    sessions: [session({ name: "list", waiting: true })],
+  });
+  assert.deepEqual(place(asks), ["yours", "session-waiting"]);
+  assert.equal(asks.canStart, false);
 });
 
 test("a free topic is next and can start; one being started cannot", () => {

@@ -40,10 +40,13 @@ function setup(context) {
     say(`cat "${s.tmp}/t.json"`);
   };
   let now = 1_000_000;
-  const find = (name) => (name === "tailscale" ? join(s.bin, name) : null);
+  let isThere = true;
+  const find = (name) =>
+    name === "tailscale" && isThere ? join(s.bin, name) : null;
   return {
     say,
     answer,
+    setThere: (value) => (isThere = value),
     times: () =>
       existsSync(join(s.tmp, "n"))
         ? readFileSync(join(s.tmp, "n"), "utf8").length / 2
@@ -53,12 +56,14 @@ function setup(context) {
   };
 }
 
+const MINUTE = 60_000;
+
 test("one that starts later is found, without asking all the time", async (context) => {
   const s = setup(context);
   s.say("exit 1");
-  assert.deepEqual(s.owner.known(), NOBODY);
+  assert.deepEqual(await s.owner.current(), NOBODY);
   await s.owner.look();
-  assert.deepEqual(s.owner.known(), NOBODY);
+  assert.deepEqual([s.owner.known(), s.times()], [NOBODY, 1]);
 
   s.answer(STATUS);
   await s.owner.look();
@@ -69,20 +74,56 @@ test("one that starts later is found, without asking all the time", async (conte
   assert.deepEqual([s.owner.known(), s.times()], [ANA, 2]);
 });
 
-test("what is known is renewed: a failure keeps it, another answer does not", async (context) => {
+test("a tailscale that is installed later is found", async (context) => {
+  const s = setup(context);
+  s.answer(STATUS);
+  s.setThere(false);
+  await s.owner.look();
+  assert.deepEqual(s.owner.known(), NOBODY);
+
+  s.setThere(true);
+  s.wait(10_000);
+  await s.owner.look();
+  assert.deepEqual(s.owner.known(), ANA);
+});
+
+test("a tailscale missing at a renewal does not stop the next ones", async (context) => {
   const s = setup(context);
   s.answer(STATUS);
   await s.owner.look();
+  s.setThere(false);
+  s.wait(5 * MINUTE);
+  assert.deepEqual(await s.owner.current(), ANA);
 
-  s.say("echo no; exit 1");
-  s.wait(300_000);
-  s.owner.known();
+  s.setThere(true);
+  s.answer({
+    ...STATUS,
+    Self: { ...STATUS.Self, UserID: 8 },
+  });
+  s.wait(10_000);
+  assert.equal((await s.owner.current()).owner, "leo@example.com");
+});
+
+test("what is old is asked again before it is used", async (context) => {
+  const s = setup(context);
+  s.answer(STATUS);
   await s.owner.look();
-  assert.deepEqual([s.owner.known(), s.times()], [ANA, 2]);
-
   s.answer({ ...STATUS, BackendState: "NeedsLogin" });
-  s.wait(300_000);
-  s.owner.known();
+  s.wait(5 * MINUTE - 1);
+  assert.deepEqual([await s.owner.current(), s.times()], [ANA, 1]);
+
+  s.wait(1);
+  assert.deepEqual([await s.owner.current(), s.times()], [NOBODY, 2]);
+});
+
+test("without an answer the owner is kept, but not for more than an hour", async (context) => {
+  const s = setup(context);
+  s.answer(STATUS);
   await s.owner.look();
-  assert.deepEqual(s.owner.known(), NOBODY);
+  s.say("echo no; exit 1");
+  s.wait(59 * MINUTE);
+  assert.deepEqual([await s.owner.current(), s.times()], [ANA, 2]);
+
+  s.wait(MINUTE);
+  assert.deepEqual(await s.owner.current(), NOBODY);
 });

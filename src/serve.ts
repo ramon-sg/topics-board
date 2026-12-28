@@ -1,5 +1,6 @@
 /** @file `topics-board serve`: keeps the panel running until it is told to end. */
 import { ConfigError, readConfig } from "./config.js";
+import { PackageError } from "./files.js";
 import { messages } from "./messages.js";
 import { startPanel, type Panel } from "./server.js";
 
@@ -26,11 +27,31 @@ async function signalled(): Promise<void> {
 }
 
 /**
+ * Why the panel could not start.
+ * @param error - What was thrown.
+ * @param port - The port that was wanted.
+ * @returns It, for the user.
+ * @throws The error itself if nobody expects it.
+ */
+function textOf(error: unknown, port: number): string {
+  if (error instanceof ConfigError || error instanceof PackageError) {
+    return error.message;
+  }
+
+  const { syscall, code = "" } = error as NodeJS.ErrnoException;
+  if (syscall !== "listen") throw error;
+  const { portBusy, noListen } = messages.server;
+
+  return code === "EADDRINUSE" ? portBusy(port) : noListen(port, code);
+}
+
+/**
  * Runs the panel until a signal ends it.
  * @param env - The environment.
  * @param port - The port, instead of the one of the settings.
  * @param version - Of this package.
- * @returns The exit code: 1 if it could not listen or read the settings.
+ * @returns The exit code: 1 if it could not start, and says why.
+ * @throws Error if it could not for a reason nobody expects.
  * @example process.exitCode = await serve(process.env, undefined, "0.1.0")
  */
 export async function serve(
@@ -44,13 +65,7 @@ export async function serve(
     wanted = port ?? readConfig(env).port;
     panel = await startPanel({ env, port: wanted, version });
   } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (!(error instanceof ConfigError) && code === undefined) throw error;
-    const { portBusy, noListen } = messages.server;
-    let text = noListen(wanted, code ?? "");
-    if (error instanceof ConfigError) text = error.message;
-    else if (code === "EADDRINUSE") text = portBusy(wanted);
-    process.stderr.write(`${text}\n`);
+    process.stderr.write(`${textOf(error, wanted)}\n`);
 
     return 1;
   }

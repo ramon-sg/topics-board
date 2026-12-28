@@ -3,6 +3,10 @@
  * once at the start. A request only chooses among these names: no path comes from it.
  */
 import { readFileSync } from "node:fs";
+import { messages } from "./messages.js";
+
+/** The package lacks a file of the page; the message is for the user. */
+export class PackageError extends Error {}
 
 /** Where they are, both from `dist/` and from `bundle/`. */
 const FOLDER = new URL("../bundle/web/", import.meta.url);
@@ -41,16 +45,22 @@ export interface PageFile {
 /**
  * Reads the files of the page.
  * @returns Them, by their address.
- * @throws Error if one is missing or nobody knows its type: the package is broken.
+ * @throws PackageError if one is missing or nobody knows its type.
  * @example readFiles().get("/")?.type // "text/html; charset=utf-8"
  */
 export function readFiles(): ReadonlyMap<string, PageFile> {
   return new Map(
     Object.entries(FILES).map(([address, name]) => {
       const type = TYPES[name.split(".").at(-1) ?? ""];
-      if (type === undefined) throw new Error(`${name}: ?`);
+      if (type === undefined) {
+        throw new PackageError(messages.server.incomplete(name));
+      }
 
-      return [address, { type, body: readFileSync(new URL(name, FOLDER)) }];
+      try {
+        return [address, { type, body: readFileSync(new URL(name, FOLDER)) }];
+      } catch {
+        throw new PackageError(messages.server.incomplete(name));
+      }
     }),
   );
 }

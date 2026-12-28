@@ -57,7 +57,12 @@ export async function raw(port, start, headers = [], body = "") {
 
 export async function panel(context, options = {}) {
   const s = mac(context);
-  const { topics = [topic("list")], status = STATUS, ...more } = options;
+  const {
+    topics = [topic("list")],
+    status = STATUS,
+    tailscaleSeconds = 0,
+    ...more
+  } = options;
   const env = {
     HOME: join(s.tmp, "home"),
     XDG_CONFIG_HOME: join(s.tmp, "config"),
@@ -77,7 +82,7 @@ export async function panel(context, options = {}) {
   setTailscale(status);
   s.script(
     "tailscale",
-    `echo "$@" >> "${s.tmp}/tailscale.log"; cat "${s.tmp}/tailscale.json"`,
+    `sleep ${tailscaleSeconds}; echo "$@" >> "${s.tmp}/tailscale.log"; cat "${s.tmp}/tailscale.json"`,
   );
   const find = (name) =>
     name === "tailscale" ? join(s.bin, name) : s.programs.find(name);

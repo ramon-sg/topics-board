@@ -103,6 +103,8 @@ Opciones:
       "Se cerró su terminal. No se encontró un worktree suyo; si queda uno, sigue ahí.",
     dirty:
       "No se tocó su worktree: tiene cambios sin commitear, algo de git a medias, un submódulo u otro repo dentro, o no se pudo revisar entero.",
+    nested: (path: string): string =>
+      `No se tocó su worktree: dentro hay otro repo, en «${path}», y ahí puede haber trabajo que no está en otro lado. Sácalo o bórralo y vuelve a intentar.`,
     unpushed:
       "No se tocó su worktree: tiene commits que no están en GitHub, o no se pudo comprobar.",
     locked: "No se tocó nada: alguien bloqueó su worktree a mano.",
@@ -132,6 +134,8 @@ Opciones:
       `El puerto ${port} está ocupado. Si el panel ya está abierto, úsalo en http://127.0.0.1:${port}. Si es otro programa, ciérralo o cambia «port» en board.json.`,
     noListen: (port: number, code: string): string =>
       `No se pudo abrir el panel en el puerto ${port} (${code}). Cambia «port» en board.json.`,
+    incomplete: (file: string): string =>
+      `El paquete de topics-board está incompleto: falta ${file} de la página. Instálalo de nuevo.`,
     badPort: "El puerto tiene que ser un número entero de 1024 a 65535.",
     forbidden:
       "Este panel solo responde a su dueño, desde este Mac o por Tailscale.",
