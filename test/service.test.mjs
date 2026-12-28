@@ -50,6 +50,15 @@ async function freePort() {
   return port;
 }
 
+/** For what installs over a panel that runs, which `lsof` tells apart from another program. */
+const withLsof = {
+  skip: [...process.env.PATH.split(":"), "/usr/sbin"].some((folder) =>
+    existsSync(join(folder, "lsof")),
+  )
+    ? false
+    : "this computer has no lsof",
+};
+
 /** For what asks macOS itself how it reads the file. */
 const withPlutil = {
   skip: process.platform === "darwin" ? false : "plutil is only on macOS",
@@ -267,109 +276,124 @@ async function setup(context, more = {}) {
   };
 }
 
-test("install, twice, a new version, status and remove", async (context) => {
-  const s = await setup(context);
+test(
+  "install, twice, a new version, status and remove",
+  withLsof,
+  async (context) => {
+    const s = await setup(context);
 
-  assert.equal(await s.run("install"), 0, s.said());
-  assert.match(s.said(), new RegExp(`http://127\\.0\\.0\\.1:${s.port}`));
-  assert.deepEqual(await s.health(), {
-    ok: true,
-    name: "topics-board",
-    version: "1.0.0",
-  });
-  assert.deepEqual(s.settings(), {
-    port: s.port,
-    other: 1,
-    startAtLogin: true,
-  });
-  const first = readFileSync(s.plist, "utf8");
-  assert.equal(statSync(s.plist).mode & 0o777, 0o644);
-  assert.ok(first.includes(join(s.support, "current", "bundle", "cli.js")));
-  assert.ok(!first.includes(TOKEN));
-  assert.ok(!first.includes("npx-cache"));
-  // NOTE: so `app install` also works from the copy.
-  assert.deepEqual(
-    readdirSync(join(s.support, "current", "bundle", "app")).sort(),
-    readdirSync(join(ROOT, "bundle", "app")).sort(),
-  );
-
-  assert.equal(await s.run("install"), 0, s.said());
-  assert.equal(readFileSync(s.plist, "utf8"), first);
-  assert.deepEqual(s.l.changes(), ["bootstrap", "bootout", "bootstrap"]);
-
-  for (const version of ["1.1.0", "1.2.0"]) {
-    s.release(version);
     assert.equal(await s.run("install"), 0, s.said());
+    assert.match(s.said(), new RegExp(`http://127\\.0\\.0\\.1:${s.port}`));
     assert.deepEqual(await s.health(), {
       ok: true,
       name: "topics-board",
-      version,
+      version: "1.0.0",
     });
-  }
-  assert.equal(readFileSync(s.plist, "utf8"), first);
-  assert.deepEqual(readdirSync(s.support).sort(), [
-    "1.1.0",
-    "1.2.0",
-    "current",
-  ]);
-  assert.equal(readlinkSync(join(s.support, "current")), "1.2.0");
+    assert.deepEqual(s.settings(), {
+      port: s.port,
+      other: 1,
+      startAtLogin: true,
+    });
+    const first = readFileSync(s.plist, "utf8");
+    assert.equal(statSync(s.plist).mode & 0o777, 0o644);
+    assert.ok(first.includes(join(s.support, "current", "bundle", "cli.js")));
+    assert.ok(!first.includes(TOKEN));
+    assert.ok(!first.includes("npx-cache"));
+    // NOTE: so `app install` also works from the copy.
+    assert.deepEqual(
+      readdirSync(join(s.support, "current", "bundle", "app")).sort(),
+      readdirSync(join(ROOT, "bundle", "app")).sort(),
+    );
 
-  s.script("gh", `echo "Token: ${TOKEN}"; exit 0`);
-  assert.equal(await s.run("status"), 0, s.said());
-  assert.match(s.said(), /1\.2\.0/);
-  assert.match(s.said(), new RegExp(String(s.port)));
-  assert.ok(s.said().includes(s.log));
-  assert.ok(!s.said().includes(TOKEN));
+    assert.equal(await s.run("install"), 0, s.said());
+    assert.equal(readFileSync(s.plist, "utf8"), first);
+    assert.deepEqual(s.l.changes(), ["bootstrap", "bootout", "bootstrap"]);
 
-  // NOTE: the folder may have things of others, as the settings of the app.
-  writeFileSync(join(s.support, "theirs.txt"), "x");
-  assert.equal(await s.run("remove"), 0, s.said());
-  assert.equal(s.l.loaded(), null);
-  assert.ok(!existsSync(s.plist));
-  assert.deepEqual(readdirSync(s.support), ["theirs.txt"]);
-  assert.equal(s.settings().startAtLogin, false);
-  assert.match(s.said(), /topics-board link --off/);
-  assert.deepEqual(s.t.changes(), []);
-  await assert.rejects(s.health());
+    for (const version of ["1.1.0", "1.2.0"]) {
+      s.release(version);
+      assert.equal(await s.run("install"), 0, s.said());
+      assert.deepEqual(await s.health(), {
+        ok: true,
+        name: "topics-board",
+        version,
+      });
+    }
+    assert.equal(readFileSync(s.plist, "utf8"), first);
+    assert.deepEqual(readdirSync(s.support).sort(), [
+      "1.1.0",
+      "1.2.0",
+      "current",
+    ]);
+    assert.equal(readlinkSync(join(s.support, "current")), "1.2.0");
 
-  assert.equal(await s.run("remove"), 0);
-  assert.match(s.said(), /no estaba instalado/);
-});
+    s.script("gh", `echo "Token: ${TOKEN}"; exit 0`);
+    assert.equal(await s.run("status"), 0, s.said());
+    assert.match(s.said(), /1\.2\.0/);
+    assert.match(s.said(), new RegExp(String(s.port)));
+    assert.ok(s.said().includes(s.log));
+    assert.ok(!s.said().includes(TOKEN));
 
-test("installing takes away the link of the port it had before", async (context) => {
-  const s = await setup(context);
-  const old = s.port + 1 > 65_535 ? s.port - 1 : s.port + 1;
-  s.t.set({ serve: web(old, to(old)) });
-  await s.run("install");
-  assert.match(s.said(), new RegExp(`tailscale serve --http=${old} off`));
+    // NOTE: the folder may have things of others, as the settings of the app.
+    writeFileSync(join(s.support, "theirs.txt"), "x");
+    assert.equal(await s.run("remove"), 0, s.said());
+    assert.equal(s.l.loaded(), null);
+    assert.ok(!existsSync(s.plist));
+    assert.deepEqual(readdirSync(s.support), ["theirs.txt"]);
+    assert.equal(s.settings().startAtLogin, false);
+    assert.match(s.said(), /topics-board link --off/);
+    assert.deepEqual(s.t.changes(), []);
+    await assert.rejects(s.health());
 
-  const ports = join(s.home, ".cache", "topics-board", "link", "ports.json");
-  mkdirSync(dirname(ports), { recursive: true, mode: 0o700 });
-  writeFileSync(ports, `[${old}]`);
-  assert.equal(await s.run("install"), 0, s.said());
-  assert.deepEqual(s.t.serve(), OTHERS);
-  s.t.set({ down: true });
-  assert.equal(await s.run("install"), 0, s.said());
-  assert.doesNotMatch(s.said(), /Tailscale/);
-});
+    assert.equal(await s.run("remove"), 0);
+    assert.match(s.said(), /no estaba instalado/);
+  },
+);
 
-test("the service knows the folder of Claude of the person", async (context) => {
-  const s = await setup(context);
-  const claude = join(s.home, "claude work");
-  mkdirSync(join(claude, "sessions"), { recursive: true });
-  const env = { ...s.env, CLAUDE_CONFIG_DIR: claude };
+test(
+  "installing takes away the link of the port it had before",
+  withLsof,
+  async (context) => {
+    const s = await setup(context);
+    const old = s.port + 1 > 65_535 ? s.port - 1 : s.port + 1;
+    s.t.set({ serve: web(old, to(old)) });
+    await s.run("install");
+    assert.match(s.said(), new RegExp(`tailscale serve --http=${old} off`));
 
-  assert.equal(await s.run("install", { env }), 0, s.said());
-  assert.equal(claudeIn(readFileSync(s.plist, "utf8")), claude);
-  // NOTE: as seen by the service, whatever this terminal has.
-  await s.run("status");
-  assert.ok(s.said().includes(`Claude: ${claude}`), s.said());
+    const ports = join(s.home, ".cache", "topics-board", "link", "ports.json");
+    mkdirSync(dirname(ports), { recursive: true, mode: 0o700 });
+    writeFileSync(ports, `[${old}]`);
+    assert.equal(await s.run("install"), 0, s.said());
+    assert.deepEqual(s.t.serve(), OTHERS);
+    s.t.set({ down: true });
+    assert.equal(await s.run("install"), 0, s.said());
+    assert.doesNotMatch(s.said(), /Tailscale/);
+  },
+);
 
-  await s.run("install");
-  assert.equal(claudeIn(readFileSync(s.plist, "utf8")), null);
-  await s.run("status", { env });
-  assert.ok(s.said().includes(`Claude: ${join(s.home, ".claude")}`), s.said());
-});
+test(
+  "the service knows the folder of Claude of the person",
+  withLsof,
+  async (context) => {
+    const s = await setup(context);
+    const claude = join(s.home, "claude work");
+    mkdirSync(join(claude, "sessions"), { recursive: true });
+    const env = { ...s.env, CLAUDE_CONFIG_DIR: claude };
+
+    assert.equal(await s.run("install", { env }), 0, s.said());
+    assert.equal(claudeIn(readFileSync(s.plist, "utf8")), claude);
+    // NOTE: as seen by the service, whatever this terminal has.
+    await s.run("status");
+    assert.ok(s.said().includes(`Claude: ${claude}`), s.said());
+
+    await s.run("install");
+    assert.equal(claudeIn(readFileSync(s.plist, "utf8")), null);
+    await s.run("status", { env });
+    assert.ok(
+      s.said().includes(`Claude: ${join(s.home, ".claude")}`),
+      s.said(),
+    );
+  },
+);
 
 for (const [name, value] of [
   ["is relative", "claude"],
@@ -456,69 +480,84 @@ test("a first install that does not start says why and leaves nothing", async (c
 });
 
 for (const version of ["1.1.0", "1.0.0"]) {
-  test(`a ${version} that crashes gives back the 1.0.0 that ran`, async (context) => {
-    const s = await setup(context);
-    assert.equal(await s.run("install"), 0, s.said());
-    const plist = readFileSync(s.plist, "utf8");
-    s.release(version);
-    s.breakIt();
+  test(
+    `a ${version} that crashes gives back the 1.0.0 that ran`,
+    withLsof,
+    async (context) => {
+      const s = await setup(context);
+      assert.equal(await s.run("install"), 0, s.said());
+      const plist = readFileSync(s.plist, "utf8");
+      s.release(version);
+      s.breakIt();
 
-    assert.equal(await s.run("install", { times: QUICK }), 1);
-    assert.match(s.said(), /se rompió/);
-    assert.match(s.said(), /corre otra vez la versión 1\.0\.0/);
+      assert.equal(await s.run("install", { times: QUICK }), 1);
+      assert.match(s.said(), /se rompió/);
+      assert.match(s.said(), /corre otra vez la versión 1\.0\.0/);
+      assert.deepEqual(await s.health(), {
+        ok: true,
+        name: "topics-board",
+        version: "1.0.0",
+      });
+      assert.equal(readFileSync(s.plist, "utf8"), plist);
+      assert.deepEqual(readdirSync(s.support).sort(), ["1.0.0", "current"]);
+      assert.equal(s.settings().startAtLogin, true);
+    },
+  );
+}
+
+test(
+  "with board.json locked the panel that runs is not touched",
+  withLsof,
+  async (context) => {
+    const s = await setup(context);
+    await s.run("install");
+    const { pid } = s.l.loaded();
+    mkdirSync(`${s.board}.lock`);
+    writeFileSync(join(`${s.board}.lock`, "pid"), String(process.pid));
+    s.release("1.1.0");
+
+    assert.equal(await s.run("install"), 1);
+    assert.match(s.said(), /Otro proceso/);
+    assert.deepEqual([s.l.loaded().pid, s.l.changes()], [pid, ["bootstrap"]]);
     assert.deepEqual(await s.health(), {
       ok: true,
       name: "topics-board",
       version: "1.0.0",
     });
-    assert.equal(readFileSync(s.plist, "utf8"), plist);
     assert.deepEqual(readdirSync(s.support).sort(), ["1.0.0", "current"]);
-    assert.equal(s.settings().startAtLogin, true);
-  });
-}
+  },
+);
 
-test("with board.json locked the panel that runs is not touched", async (context) => {
-  const s = await setup(context);
-  await s.run("install");
-  const { pid } = s.l.loaded();
-  mkdirSync(`${s.board}.lock`);
-  writeFileSync(join(`${s.board}.lock`, "pid"), String(process.pid));
-  s.release("1.1.0");
+test(
+  "settings that cannot be put back do not stop the old panel from coming back",
+  withLsof,
+  async (context) => {
+    const s = await setup(context);
+    await s.run("install");
+    writeFileSync(
+      s.board,
+      JSON.stringify({ port: s.port, startAtLogin: false }),
+    );
+    s.release("1.1.0");
+    s.breakIt();
+    const lines = [];
+    const say = (line) => {
+      lines.push(line);
+      if (!/No funcionó/.test(line)) return;
+      mkdirSync(`${s.board}.lock`);
+      writeFileSync(join(`${s.board}.lock`, "pid"), String(process.pid));
+    };
 
-  assert.equal(await s.run("install"), 1);
-  assert.match(s.said(), /Otro proceso/);
-  assert.deepEqual([s.l.loaded().pid, s.l.changes()], [pid, ["bootstrap"]]);
-  assert.deepEqual(await s.health(), {
-    ok: true,
-    name: "topics-board",
-    version: "1.0.0",
-  });
-  assert.deepEqual(readdirSync(s.support).sort(), ["1.0.0", "current"]);
-});
-
-test("settings that cannot be put back do not stop the old panel from coming back", async (context) => {
-  const s = await setup(context);
-  await s.run("install");
-  writeFileSync(s.board, JSON.stringify({ port: s.port, startAtLogin: false }));
-  s.release("1.1.0");
-  s.breakIt();
-  const lines = [];
-  const say = (line) => {
-    lines.push(line);
-    if (!/No funcionó/.test(line)) return;
-    mkdirSync(`${s.board}.lock`);
-    writeFileSync(join(`${s.board}.lock`, "pid"), String(process.pid));
-  };
-
-  assert.equal(await s.run("install", { times: QUICK, say, warn: say }), 1);
-  assert.match(lines.join("\n"), /corre otra vez la versión 1\.0\.0/);
-  assert.match(lines.join("\n"), /startAtLogin/);
-  assert.deepEqual(await s.health(), {
-    ok: true,
-    name: "topics-board",
-    version: "1.0.0",
-  });
-});
+    assert.equal(await s.run("install", { times: QUICK, say, warn: say }), 1);
+    assert.match(lines.join("\n"), /corre otra vez la versión 1\.0\.0/);
+    assert.match(lines.join("\n"), /startAtLogin/);
+    assert.deepEqual(await s.health(), {
+      ok: true,
+      name: "topics-board",
+      version: "1.0.0",
+    });
+  },
+);
 
 for (const [signal, code, isBroken] of [
   ["SIGINT", 130, false],
@@ -526,52 +565,56 @@ for (const [signal, code, isBroken] of [
   ["SIGTERM", 143, true],
 ]) {
   const end = isBroken ? "the old one is back" : "the new one is in";
-  test(`${signal} while the versions change waits until ${end}`, async (context) => {
-    const s = await setup(context);
-    await s.run("install");
-    s.release("1.1.0");
-    if (isBroken) s.breakIt();
-    const main = join(s.tmp, "main.mjs");
-    const options = {
-      env: s.env,
-      source: s.source,
-      platform: "darwin",
-      uid: 501,
-      runtimes: [process.execPath],
-      times: isBroken ? QUICK : { ...QUICK, healthMs: 15_000 },
-      canDraw: false,
-    };
-    writeFileSync(
-      main,
-      `import { service } from ${JSON.stringify(join(ROOT, "dist/service.js"))};
+  test(
+    `${signal} while the versions change waits until ${end}`,
+    withLsof,
+    async (context) => {
+      const s = await setup(context);
+      await s.run("install");
+      s.release("1.1.0");
+      if (isBroken) s.breakIt();
+      const main = join(s.tmp, "main.mjs");
+      const options = {
+        env: s.env,
+        source: s.source,
+        platform: "darwin",
+        uid: 501,
+        runtimes: [process.execPath],
+        times: isBroken ? QUICK : { ...QUICK, healthMs: 15_000 },
+        canDraw: false,
+      };
+      writeFileSync(
+        main,
+        `import { service } from ${JSON.stringify(join(ROOT, "dist/service.js"))};
 const say = (line) => console.log(line);
 process.exitCode = await service("install", { ...${JSON.stringify(options)}, say, warn: say });`,
-    );
-    const child = spawn(process.execPath, [main]);
-    context.after(() => child.kill("SIGKILL"));
-    let out = "";
-    let isSent = false;
-    child.stdout.on("data", (chunk) => {
-      out += chunk;
-      if (isSent || !out.includes("Cerrando el panel")) return;
-      isSent = true;
-      child.kill(signal);
-      setTimeout(() => child.kill(signal), 100);
-    });
-    const ended = await new Promise((done) => {
-      child.on("close", (...how) => done(how));
-    });
+      );
+      const child = spawn(process.execPath, [main]);
+      context.after(() => child.kill("SIGKILL"));
+      let out = "";
+      let isSent = false;
+      child.stdout.on("data", (chunk) => {
+        out += chunk;
+        if (isSent || !out.includes("Cerrando el panel")) return;
+        isSent = true;
+        child.kill(signal);
+        setTimeout(() => child.kill(signal), 100);
+      });
+      const ended = await new Promise((done) => {
+        child.on("close", (...how) => done(how));
+      });
 
-    assert.deepEqual(ended, [code, null], out);
-    assert.equal(out.match(/Terminando/g)?.length, 1, out);
-    const version = isBroken ? "1.0.0" : "1.1.0";
-    assert.deepEqual(await s.health(), {
-      ok: true,
-      name: "topics-board",
-      version,
-    });
-    assert.ok(!existsSync(`${s.support}.lock`));
-  });
+      assert.deepEqual(ended, [code, null], out);
+      assert.equal(out.match(/Terminando/g)?.length, 1, out);
+      const version = isBroken ? "1.0.0" : "1.1.0";
+      assert.deepEqual(await s.health(), {
+        ok: true,
+        name: "topics-board",
+        version,
+      });
+      assert.ok(!existsSync(`${s.support}.lock`));
+    },
+  );
 }
 
 test("the signals are as before once it ends, well or not", async (context) => {
@@ -730,20 +773,24 @@ test("a support folder that is a link stays, and the rest is removed", async (co
   );
 });
 
-test("a plist edited by hand is replaced with a warning, and only that one", async (context) => {
-  const s = await setup(context);
-  await s.run("install");
-  await s.run("install");
-  assert.doesNotMatch(s.said(), /a mano/);
-  assert.match(s.said(), /Cerrando el panel/);
-  assert.match(s.said(), /Esperando/);
+test(
+  "a plist edited by hand is replaced with a warning, and only that one",
+  withLsof,
+  async (context) => {
+    const s = await setup(context);
+    await s.run("install");
+    await s.run("install");
+    assert.doesNotMatch(s.said(), /a mano/);
+    assert.match(s.said(), /Cerrando el panel/);
+    assert.match(s.said(), /Esperando/);
 
-  const text = readFileSync(s.plist, "utf8");
-  writeFileSync(s.plist, text.replace("<integer>30<", "<integer>31<"));
-  assert.equal(await s.run("install"), 0);
-  assert.match(s.said(), /a mano/);
-  assert.equal(readFileSync(s.plist, "utf8"), text);
-});
+    const text = readFileSync(s.plist, "utf8");
+    writeFileSync(s.plist, text.replace("<integer>30<", "<integer>31<"));
+    assert.equal(await s.run("install"), 0);
+    assert.match(s.said(), /a mano/);
+    assert.equal(readFileSync(s.plist, "utf8"), text);
+  },
+);
 
 test("without a runtime that works nothing is installed", async (context) => {
   const s = await setup(context, { runtimes: ["/nowhere/node"] });
