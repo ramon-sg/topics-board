@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { programsOf } from "../dist/programs.js";
 import { TerminalError } from "../dist/terminal.js";
 import { readCheckout } from "../dist/worktrees.js";
-import { pr, topic } from "./fake-mac.mjs";
+import { input, pr, topic } from "./fake-mac.mjs";
 import { boards, KEY, panel, TOPIC, until } from "./panel.mjs";
 
 const topicOf = (id) =>
@@ -272,6 +272,92 @@ test("stopping waits for the action that goes on", async (context) => {
   end(null);
   await stopping;
   assert.equal((await closing).json.ok, true);
+});
+
+test("when the panel ends, a close that waits its turn is not started", async (context) => {
+  const ends = [];
+  const p = await panel(context, {
+    topics: ["a", "b"].map((id) => topic(id, "done")),
+    tools: {
+      close: async () => new Promise((resolve) => ends.push(resolve)),
+    },
+  });
+  await p.get("/api/board");
+  const first = p.post(`${topicOf("a")}/close`);
+  await until(() => ends.length === 1);
+  const second = p.post(`${topicOf("b")}/close`);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+
+  const stopping = p.stop();
+  ends[0](null);
+  await stopping;
+
+  assert.equal((await first).json.ok, true);
+  const { status, json } = await second;
+  assert.deepEqual(
+    [status, json],
+    [503, { error: "El panel se está cerrando." }],
+  );
+  assert.equal(ends.length, 1);
+});
+
+test("a slow repo does not delay the buttons of another one", async (context) => {
+  const reads = [];
+  let isSlow = false;
+  const p = await panel(context, {
+    readerTimes: { waitMs: 100, reuseMs: 0 },
+    tools: { open: async () => "cmux" },
+    sources: (known) => ({
+      repo: async (repo) => {
+        reads.push(repo);
+        if (repo === "acme/api") {
+          if (isSlow) await new Promise(() => {});
+          return {
+            ...input([topic("pay", "in-progress", { prs: [pr()] })]).repos[0],
+            repo,
+          };
+        }
+        return input(known.topics).repos[0];
+      },
+    }),
+  });
+  const repos = {
+    "acme/widgets": { path: p.main, permissions: "free" },
+    "acme/api": { path: p.main },
+  };
+  p.setConfig({ slots: 1, repos });
+  await p.get("/api/board");
+  isSlow = true;
+  assert.equal((await p.get("/api/board")).json.refreshing, true);
+
+  const full = await p.post(`${TOPIC}/start`);
+  assert.equal(full.json.reason, "full");
+
+  assert.equal((await p.post("/api/config", '{"slots":2}')).status, 200);
+  const before = reads.filter((repo) => repo === "acme/api").length;
+  const started = await p.post(`${TOPIC}/start`);
+  assert.equal(started.json.ok, true);
+  assert.equal(reads.filter((repo) => repo === "acme/api").length, before);
+});
+
+test("a close that another repo inside stops says where it is", async (context) => {
+  let nested = "tmp/copia";
+  const p = await panel(context, {
+    topics: [topic("list", "done")],
+    tools: {
+      close: async (_card, tools) => {
+        if (nested !== null) tools.onNested(nested);
+        return "dirty";
+      },
+    },
+  });
+  const known = await p.post(`${TOPIC}/close`);
+  assert.deepEqual([known.status, known.json.reason], [409, "dirty"]);
+  assert.match(known.json.message, /hay otro repo, en «tmp\/copia»/);
+
+  nested = null;
+  const other = await p.post(`${TOPIC}/close`);
+  assert.match(other.json.message, /cambios sin commitear/);
 });
 
 test("the page changes two settings and the rest stays as written", async (context) => {

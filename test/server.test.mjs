@@ -452,3 +452,58 @@ test("a PR that changes is told, but not the time that goes by", async (context)
   await until(() => boards(page.text).length === 2);
   page.socket.destroy();
 });
+
+test("a page that leaves while Tailscale is asked does not count as looking", async (context) => {
+  const p = await panel(context, {
+    tailscaleSeconds: 0.5,
+    eventTimes: { fullMs: 20, localMs: 20, commentMs: 20 },
+    readerTimes: { waitMs: 3000, reuseMs: 0 },
+  });
+  const pages = Array.from({ length: 20 }, () =>
+    open(
+      p.port,
+      `GET /api/events HTTP/1.1\r\nHost: mac-ana:${p.port}\r\n${ANA}\r\n\r\n`,
+    ),
+  );
+  await sleep(150);
+  for (const { socket, text } of pages) {
+    assert.equal(text, "");
+    socket.destroy();
+  }
+
+  const answer = await p.raw("GET /api/health", [
+    `Host: mac-ana:${p.port}`,
+    ANA,
+  ]);
+  assert.equal(answer.status, 200);
+  await sleep(200);
+  assert.equal(p.known.reads, 0);
+
+  const page = p.watch();
+  await until(() => page.text !== "");
+  assert.match(page.text, /^HTTP\/1\.1 200/);
+  page.socket.destroy();
+});
+
+test("settings written during a read are not undone by it", async (context) => {
+  let hold = null;
+  const p = await panel(context, {
+    readerTimes: { waitMs: 3000, reuseMs: 0 },
+    sources: () => ({
+      checkouts: async () => {
+        await hold?.wait;
+        return { "acme/widgets": { path: "/w", worktrees: [] } };
+      },
+    }),
+  });
+  await p.get("/api/board");
+  let release;
+  hold = { wait: new Promise((resolve) => (release = resolve)) };
+  const reads = p.known.reads;
+  const reading = p.get("/api/board");
+  await until(() => p.known.reads > reads);
+
+  assert.equal((await p.post("/api/config", '{"slots":4}')).status, 200);
+  release();
+  assert.equal((await reading).json.settings.slots, 4);
+});

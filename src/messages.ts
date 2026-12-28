@@ -134,6 +134,8 @@ Opciones:
       `El puerto ${port} está ocupado. Si el panel ya está abierto, úsalo en http://127.0.0.1:${port}. Si es otro programa, ciérralo o cambia «port» en board.json.`,
     noListen: (port: number, code: string): string =>
       `No se pudo abrir el panel en el puerto ${port} (${code}). Cambia «port» en board.json.`,
+    incomplete: (file: string): string =>
+      `El paquete de topics-board está incompleto: falta ${file} de la página. Instálalo de nuevo.`,
     badPort: "El puerto tiene que ser un número entero de 1024 a 65535.",
     forbidden:
       "Este panel solo responde a su dueño, desde este Mac o por Tailscale.",

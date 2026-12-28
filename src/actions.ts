@@ -22,7 +22,7 @@ export type ActionName = "start" | "resume" | "close";
 /** What the page is told of an action. */
 export interface Answer {
   ok: boolean;
-  /** Null if it went well; `error` if something failed. */
+  /** Null if it went well; `error` if something failed; `stopping` if it did not begin. */
   reason: string | null;
   /** For the user. */
   message: string;
@@ -82,6 +82,8 @@ export class Actions {
 
   readonly #previews = new Map<string, Promise<ClosePreview>>();
 
+  #isStopping = false;
+
   /** The last close that was asked for. */
   #lastClose: Promise<unknown> = Promise.resolve();
 
@@ -139,10 +141,12 @@ export class Actions {
   }
 
   /**
-   * Waits for what is going on.
-   * @example await actions.idle()
+   * Starts none of the closes that wait their turn.
+   * @returns When what goes on ends.
+   * @example await actions.stop()
    */
-  async idle(): Promise<void> {
+  async stop(): Promise<void> {
+    this.#isStopping = true;
     await Promise.all([...this.#going.values()].map(({ answer }) => answer));
   }
 
@@ -168,7 +172,7 @@ export class Actions {
   }
 
   /**
-   * Does something, tells it in the log and has everything read again.
+   * Does something, tells it in the log and has its repo read again.
    * @param name - What.
    * @param card - The topic.
    * @returns What happened.
@@ -193,7 +197,7 @@ export class Actions {
     this.#going.delete(card.key);
     this.#tools.log(`${name} ${card.id}: ${answer.reason ?? "ok"}`);
     this.#reader.publish();
-    this.#reader.readSoon(true);
+    if (!this.#isStopping) this.#reader.readRepoSoon(card.mainRepo);
 
     return answer;
   }
@@ -250,19 +254,35 @@ export class Actions {
    */
   async #closeAfter(before: Promise<unknown>, card: Card): Promise<Answer> {
     await Promise.allSettled([before]);
+    if (this.#isStopping) {
+      const message = messages.server.stopping;
+
+      return { ok: false, reason: "stopping", message };
+    }
+
     const { close = closeTopic } = this.#tools;
     let { hasWorktree } = card;
-    const reason = await close(
-      card,
-      this.#closeTools(card, (input) => {
-        const { cards } = buildBoard(input);
-        const fresh = cards.find(({ key }) => key === card.key);
-        hasWorktree = fresh?.hasWorktree ?? hasWorktree;
-      }),
-    );
+    let nested: string | null = null;
+    const tools = this.#closeTools(card, (input) => {
+      const { cards } = buildBoard(input);
+      const fresh = cards.find(({ key }) => key === card.key);
+      hasWorktree = fresh?.hasWorktree ?? hasWorktree;
+    });
+
+    const reason = await close(card, {
+      ...tools,
+      onNested: (path) => {
+        nested = path;
+      },
+    });
 
     if (reason !== null) {
-      return { ok: false, reason, message: messages.close[reason] };
+      const message =
+        reason === "dirty" && nested !== null
+          ? messages.close.nested(nested)
+          : messages.close[reason];
+
+      return { ok: false, reason, message };
     }
 
     const { done, onlyTerminal } = messages.close;

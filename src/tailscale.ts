@@ -19,8 +19,11 @@ const HOST = /^[a-z\d-]+(?:\.[a-z\d-]+)+$/u;
 /** How long until it is asked again while it is not known, or a request does not fit. */
 const RETRY_MS = 10_000;
 
-/** How long what is known is taken as good. */
+/** How old what is known may be before it is asked again. */
 const RENEW_MS = 300_000;
+
+/** How old it may be if Tailscale does not answer; then nobody is known. */
+const KEEP_MS = 3_600_000;
 
 /**
  * Reads who this computer is in what `tailscale status --json` gives.
@@ -61,6 +64,9 @@ export class Owner {
 
   #askedAt = -Infinity;
 
+  /** When Tailscale last answered. */
+  #answeredAt = -Infinity;
+
   #asking: Promise<void> | null = null;
 
   constructor(programs: Programs, now: () => number = () => Date.now()) {
@@ -69,14 +75,27 @@ export class Owner {
   }
 
   /**
-   * Who it is, as far as is known. What is old is asked again meanwhile.
-   * @returns Both null if it is not known.
-   * @example isAllowed(request, { port, ...owner.known() })
+   * Who it is, as far as is known now.
+   * @returns Both null if it is not known, or was not confirmed for too long.
+   * @example owner.known().owner // "ana@example.com"
    */
   known(): { tailnetHost: string | null; owner: string | null } {
-    if (this.#now() - this.#askedAt >= RENEW_MS) void this.look();
+    const isKept = this.#now() - this.#answeredAt < KEEP_MS;
 
-    return this.#identity ?? { tailnetHost: null, owner: null };
+    return (
+      (isKept ? this.#identity : null) ?? { tailnetHost: null, owner: null }
+    );
+  }
+
+  /**
+   * Who it is, asked again first if what is known is old.
+   * @returns The same as `known`.
+   * @example isAllowed(request, { port, ...(await owner.current()) })
+   */
+  async current(): Promise<ReturnType<Owner["known"]>> {
+    if (this.#now() - this.#answeredAt >= RENEW_MS) await this.look();
+
+    return this.known();
   }
 
   /**
@@ -95,6 +114,8 @@ export class Owner {
 
   /** Asks Tailscale. If it does not answer, what was known stays. */
   async #ask(): Promise<void> {
+    // NOTE: so it never ends before it is written down as going on, and stays there forever.
+    await Promise.resolve();
     try {
       const file = this.#programs.find("tailscale");
       if (file === null) return;
@@ -104,7 +125,9 @@ export class Owner {
         ...LIMITS,
       });
 
-      if (code === 0) this.#identity = identityOf(JSON.parse(stdout));
+      if (code !== 0) return;
+      this.#identity = identityOf(JSON.parse(stdout));
+      this.#answeredAt = this.#now();
     } catch {
       // NOTE: what is not JSON says nothing.
     } finally {
