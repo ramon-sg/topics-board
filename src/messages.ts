@@ -21,6 +21,14 @@ Opciones:
   --version   Muestra la versión.`,
   unknown: (args: string): string =>
     `No entiendo «${args}».\nMira las opciones con topics-board --help.`,
+  system: {
+    noPermission: "no hay permiso",
+    noSpace: "no queda espacio en el disco",
+    isFolder: "ahí hay una carpeta",
+    notFolder: "algo de esa ruta no es una carpeta",
+    loop: "los enlaces simbólicos llevan de uno a otro sin fin",
+    noReason: "el sistema no lo permitió",
+  },
   config: {
     unreadable: (file: string, reason: string): string =>
       `No se puede leer ${file}: ${reason}`,
@@ -69,7 +77,7 @@ Opciones:
     noWorktrees: (repo: string): string =>
       `Git no pudo listar los worktrees de ${repo}, así que no se sabe si sus temas terminados siguen abiertos. Prueba git worktree list en ese repo.`,
     notInSettings: (repo: string): string =>
-      `${repo} no está en board.json y hay temas que se trabajan ahí. Agrégalo con issue-flow topics setup en ese repo.`,
+      `${repo} no está en board.json y hay temas que se trabajan ahí. Agrégalo con issue-flow topics register en ese repo.`,
     unsafeCache: (repo: string): string =>
       `No se puede leer ${repo}: la carpeta de topics-board en la caché no es solo tuya, y otro podría cambiar lo que se corre. Bórrala y vuelve a intentar.`,
     somePath: "(ruta)",
@@ -274,9 +282,6 @@ Opciones:
       `Otro topics-board service está corriendo. Espera a que termine; si no hay ninguno, borra la carpeta ${lock}.`,
     disk: (path: string, reason: string): string =>
       `No se pudo trabajar en ${path}: ${reason}.`,
-    noPermission: "no hay permiso para escribir ahí",
-    noSpace: "no queda espacio en el disco",
-    noReason: "macOS no lo permitió",
     stopping: (minutes: number): string =>
       `Cerrando el panel que corre. Si está cerrando un tema, espera a que termine: hasta ${minutes} minutos.`,
     waiting: (seconds: number): string =>

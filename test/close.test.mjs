@@ -464,6 +464,13 @@ stops("a search that takes too long", "dirty", (s) => {
   s.close = () => close({ times: { ...TIMES, searchMs: 200 } });
 });
 
+test("who does not want to know of a repo inside may say so", async (context) => {
+  const s = setup(context);
+  s.git(s.wt, "clone", s.origin, "inner");
+  writeFileSync(join(s.main, ".git", "info", "exclude"), "inner\n");
+  assert.equal(await s.close({ onNested: undefined }), "dirty");
+});
+
 test("the repo inside that stops the closing is named", async (context) => {
   const s = setup(context);
   const named = async () => {

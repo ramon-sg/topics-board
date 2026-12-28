@@ -4,7 +4,15 @@
  */
 import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join, sep } from "node:path";
+import {
+  basename,
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  resolve,
+  sep,
+} from "node:path";
 
 /** The folder that holds the shims of each cmux session. */
 const SHIMS = "cmux-cli-shims";
@@ -66,8 +74,10 @@ function shimOf(file: string, env: NodeJS.ProcessEnv): string | null {
   const manager = parts.slice(0, installs).join(sep);
   const known =
     MANAGERS.includes(basename(manager)) ||
-    manager === env.MISE_DATA_DIR ||
-    manager === env.ASDF_DATA_DIR;
+    // NOTE: a person writes them by hand, as with a `/` at the end.
+    [env.MISE_DATA_DIR, env.ASDF_DATA_DIR].some(
+      (folder) => !!folder && resolve(folder) === manager,
+    );
 
   return known ? join(manager, "shims", basename(file)) : null;
 }

@@ -21,6 +21,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { reasonOf } from "./errno.js";
 import { isObject } from "./json.js";
 import { tryLock } from "./lock.js";
 import { messages } from "./messages.js";
@@ -145,9 +146,8 @@ function readData(file: string): Record<string, unknown> {
   try {
     text = readFileSync(file, "utf8");
   } catch (error) {
-    const { code, message } = error as NodeJS.ErrnoException;
-    if (code === "ENOENT") return {};
-    throw new ConfigError(messages.config.unreadable(file, message));
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw new ConfigError(messages.config.unreadable(file, reasonOf(error)));
   }
 
   let data: unknown;
@@ -365,7 +365,7 @@ function targetOf(file: string): string {
     path = resolve(realpathSync(dirname(path)), readlinkSync(path));
   }
 
-  throw new Error(`ELOOP: ${file}`);
+  throw Object.assign(new Error(file), { code: "ELOOP" });
 }
 
 /**
@@ -458,7 +458,6 @@ export async function updateConfig(
     });
   } catch (error) {
     if (error instanceof ConfigError) throw error;
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new ConfigError(messages.config.unwritable(file, reason));
+    throw new ConfigError(messages.config.unwritable(file, reasonOf(error)));
   }
 }

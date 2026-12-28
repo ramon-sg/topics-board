@@ -1,18 +1,11 @@
 /** @file What the user is told when installing or removing the service fails. */
 import { ConfigError } from "./config.js";
 import { PackageError } from "./files.js";
+import { reasonOf } from "./errno.js";
 import { ServiceError } from "./launchctl.js";
 import { messages } from "./messages.js";
 
 const texts = messages.service;
-
-/** What each code of the system means for the user. */
-const REASONS: Partial<Record<string, string>> = {
-  EACCES: texts.noPermission,
-  EPERM: texts.noPermission,
-  EROFS: texts.noPermission,
-  ENOSPC: texts.noSpace,
-};
 
 /**
  * The text for something that failed.
@@ -29,13 +22,7 @@ export function textOf(error: unknown): string | null {
     return error.message;
   }
 
-  const {
-    syscall,
-    code = "",
-    path = "",
-  } = (error ?? {}) as NodeJS.ErrnoException;
+  const { syscall, path = "" } = (error ?? {}) as NodeJS.ErrnoException;
 
-  return syscall === undefined
-    ? null
-    : texts.disk(path, REASONS[code] ?? texts.noReason);
+  return syscall === undefined ? null : texts.disk(path, reasonOf(error));
 }

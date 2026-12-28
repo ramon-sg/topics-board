@@ -187,7 +187,7 @@ async function obstacleOf(
   if (state.is === "held") return "locked";
   const dirt = await dirtOf(worktree.path, checkout, programs, times.searchMs);
   if (dirt !== null) {
-    if (dirt.nested !== null) tools.onNested(dirt.nested);
+    if (dirt.nested !== null) tools.onNested?.(dirt.nested);
 
     return "dirty";
   }
@@ -492,9 +492,6 @@ export async function closeTopic(
       process.kill(pid, name);
     },
     times: TIMES,
-    onNested: () => {
-      // NOTE: who asks may not want to know.
-    },
     ...tools,
   });
 

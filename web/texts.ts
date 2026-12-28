@@ -72,7 +72,7 @@ export const texts = {
     go: "Ver los que te esperan",
   },
   noTopics:
-    "Todavía no hay temas. Escríbelos en un repo con la skill topics, o suma uno que ya los tenga con issue-flow topics setup.",
+    "Todavía no hay temas. Escríbelos en un repo con la skill topics, o suma uno que ya los tenga con issue-flow topics register.",
   unreadTopics: "Cuando se pueda leer un repo, sus temas aparecen aquí.",
   groups: {
     label: "Grupos",

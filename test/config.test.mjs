@@ -327,6 +327,30 @@ describe("updateConfig", () => {
     assert.equal(existsSync(s.lock), false);
   });
 
+  test("a folder that cannot be written is told without the words of the system", async (context) => {
+    const s = sandbox(context);
+    s.write({ slots: 3 });
+    const folder = dirname(s.file);
+    chmodSync(folder, 0o500);
+    const { message } = await updateConfig(s.env, { slots: 4 }).then(
+      () => assert.fail("it was written"),
+      (error) => error,
+    );
+    // NOTE: here and not after, or the folder could not be deleted.
+    chmodSync(folder, 0o700);
+    assert.match(message, /no hay permiso/);
+    assert.doesNotMatch(message, /EACCES|denied/);
+  });
+
+  test("links that lead to each other are told in words", async (context) => {
+    const s = sandbox(context);
+    mkdirSync(dirname(s.file), { recursive: true });
+    symlinkSync(s.file, `${s.file}.other`);
+    symlinkSync(`${s.file}.other`, s.file);
+
+    await assert.rejects(updateConfig(s.env, { slots: 4 }), /enlaces/);
+  });
+
   test("a broken file is left alone", async (context) => {
     const s = sandbox(context);
     s.write("{ broken");

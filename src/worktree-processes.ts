@@ -40,7 +40,8 @@ export interface CloseTools {
 }
 
 /** The tools, whole. */
-export type Tools = Required<CloseTools>;
+export type Tools = Required<Omit<CloseTools, "onNested">> &
+  Pick<CloseTools, "onNested">;
 
 /** Claude Code as a file: by its name, or in the folder of its versions. */
 const CLAUDE_FILE = /(?:^|\/)claude(?:\.exe)?$|\/claude\/versions\//u;

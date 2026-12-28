@@ -264,6 +264,7 @@ test("without the worktrees of a repo it does not say its topics are closed", ()
   );
   assert.match(board.problems[0].text, /git worktree list/);
   assert.match(board.problems[1].text, /no está en board\.json/);
+  assert.match(board.problems[1].text, /issue-flow topics register/);
 });
 
 test("a session that ties between topics goes to none", () => {

@@ -142,19 +142,25 @@ test("gives the first versioned path when there is nothing else", (context) => {
   assert.equal(found, first);
 });
 
-test("knows a mise data folder with another name by MISE_DATA_DIR", (context) => {
-  const s = sandbox(context);
-  const install = "data/installs/node/24.1.0/bin";
-  s.program(install, "tb-tool");
-  const shim = s.program("data/shims", "tb-tool");
+for (const [name, ending] of [
+  ["MISE_DATA_DIR", ""],
+  ["MISE_DATA_DIR", "/"],
+  ["ASDF_DATA_DIR", "/../data//"],
+]) {
+  test(`knows a data folder with another name by ${name}, written with «${ending}» at its end`, (context) => {
+    const s = sandbox(context);
+    const install = "data/installs/node/24.1.0/bin";
+    s.program(install, "tb-tool");
+    const shim = s.program("data/shims", "tb-tool");
 
-  const found = findProgram("tb-tool", {
-    ...s.env(join(s.tmp, install)),
-    MISE_DATA_DIR: join(s.tmp, "data"),
+    const found = findProgram("tb-tool", {
+      ...s.env(join(s.tmp, install)),
+      [name]: `${join(s.tmp, "data")}${ending}`,
+    });
+
+    assert.equal(found, shim);
   });
-
-  assert.equal(found, shim);
-});
+}
 
 test("is null when there is none", (context) => {
   const s = sandbox(context);
