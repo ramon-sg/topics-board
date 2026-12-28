@@ -18,6 +18,12 @@ export interface MergedPrs {
 
 const LIMITS = { timeoutMs: 30_000, maxBytes: 128_000_000 };
 
+/** How long the folders of a worktree are searched, in milliseconds. */
+const SEARCH_MS = 60_000;
+
+/** Where `find` is if `PATH` does not say. */
+const FIND = "/usr/bin/find";
+
 /** What git leaves in the folder of a worktree with something half done. */
 const HALF_DONE = [
   "rebase-merge",
@@ -44,15 +50,16 @@ const TRACKED = "H";
 const COMMIT = /^[0-9a-f]{40,64}$/u;
 
 /**
- * Runs git in a worktree.
- * @param programs - How to find it.
+ * Runs git in a worktree, without changing it.
  * @param cwd - The worktree.
+ * @param programs - How to find it.
  * @param args - Its arguments.
  * @returns What it wrote; null if it failed.
+ * @example await gitIn("/work/list", programs, ["rev-parse", "HEAD"])
  */
-async function git(
-  programs: Programs,
+export async function gitIn(
   cwd: string,
+  programs: Programs,
   args: readonly string[],
 ): Promise<string | null> {
   const file = programs.find("git");
@@ -91,17 +98,41 @@ function hasHidden(folder: string, index: string): boolean {
 }
 
 /**
+ * Whether there is another repo inside a worktree, or a worktree of another one: git says
+ * nothing of those in a folder it ignores, and their commits may be nowhere else.
+ * @param folder - The worktree. Every folder is searched, also `node_modules`.
+ * @param programs - What to run it with.
+ * @param searchMs - How long it may take.
+ * @returns True also if the search failed or did not end in time.
+ */
+async function holdsRepo(
+  folder: string,
+  programs: Programs,
+  searchMs: number,
+): Promise<boolean> {
+  const { code, stdout } = await run(
+    programs.find("find") ?? FIND,
+    [folder, "-mindepth", "2", "-iname", ".git", "-print", "-quit"],
+    { cwd: "/", env: programs.env, ...LIMITS, timeoutMs: searchMs },
+  );
+
+  return code !== 0 || stdout !== "";
+}
+
+/**
  * Whether a worktree has something that is in no commit, or half done.
  * @param folder - The worktree.
  * @param checkout - Its repo: another worktree may be inside this one.
  * @param programs - How to run git.
- * @returns True if so or in doubt. What git ignores does not count.
+ * @param searchMs - How long to look for other repos in it.
+ * @returns True if so or in doubt. What git ignores does not count, unless it is a repo.
  * @example await isDirty("/work/list", checkout, programs)
  */
 export async function isDirty(
   folder: string,
   checkout: Checkout,
   programs: Programs,
+  searchMs = SEARCH_MS,
 ): Promise<boolean> {
   const holdsOther = checkout.worktrees.some(
     ({ path }) => path !== folder && isInside(folder, path),
@@ -109,14 +140,14 @@ export async function isDirty(
 
   if (holdsOther) return true;
   const [status, index, gitFolder] = await Promise.all([
-    git(programs, folder, [
+    gitIn(folder, programs, [
       "status",
       "--porcelain",
       "--untracked-files=normal",
       "--ignore-submodules=none",
     ]),
-    git(programs, folder, ["ls-files", "-v", "-s", "-z"]),
-    git(programs, folder, ["rev-parse", "--absolute-git-dir"]),
+    gitIn(folder, programs, ["ls-files", "-v", "-s", "-z"]),
+    gitIn(folder, programs, ["rev-parse", "--absolute-git-dir"]),
   ]);
 
   return (
@@ -124,7 +155,8 @@ export async function isDirty(
     index === null ||
     gitFolder === null ||
     hasHidden(folder, index) ||
-    HALF_DONE.some((name) => existsSync(join(gitFolder, name)))
+    HALF_DONE.some((name) => existsSync(join(gitFolder, name))) ||
+    (await holdsRepo(folder, programs, searchMs))
   );
 }
 
@@ -168,7 +200,7 @@ async function isInMergedPr(
     if (!COMMIT.test(sha)) continue;
     const isPart = ["merge-base", "--is-ancestor", "HEAD", sha];
     // oxlint-disable-next-line eslint/no-await-in-loop -- there is almost always only one
-    if ((await git(programs, worktree.path, isPart)) !== null) return true;
+    if ((await gitIn(worktree.path, programs, isPart)) !== null) return true;
   }
 
   return false;
@@ -187,7 +219,7 @@ export async function isUnpushed(
   merged: MergedPrs,
   programs: Programs,
 ): Promise<boolean> {
-  const missing = await git(programs, worktree.path, [
+  const missing = await gitIn(worktree.path, programs, [
     "rev-list",
     "--count",
     "HEAD",
@@ -211,7 +243,7 @@ export async function leftBranch(
   folder: string,
   programs: Programs,
 ): Promise<string | null> {
-  const gitFolder = await git(programs, folder, [
+  const gitFolder = await gitIn(folder, programs, [
     "rev-parse",
     "--absolute-git-dir",
   ]);

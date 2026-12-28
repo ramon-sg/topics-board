@@ -85,12 +85,15 @@ async function order(
 }
 
 /**
- * Whether an order may still be carried out.
- * @param ran - How it ended.
- * @returns True if it ran out of time.
+ * Whether cmux refused an order, so it will not be carried out.
+ * @param ran - How it ended; null if there is no cmux.
+ * @returns False if it ran out of time or is not known.
  */
-function isLate(ran: Ran | null): boolean {
-  return ran?.stopped === "timeout" || LATE.test(ran?.stderr ?? "");
+function isRejected(ran: Ran | null): boolean {
+  return (
+    ran === null ||
+    (ran.stopped === null && ran.code !== null && !LATE.test(ran.stderr))
+  );
 }
 
 /**
@@ -229,7 +232,8 @@ async function groupRef(
  * @param job - What to open.
  * @param programs - How to find cmux.
  * @param times - How long it is waited for.
- * @returns `unknown` if it may be open: opening another one could make two.
+ * @returns `not-opened` only if cmux refused; `unknown` if it may be open, or come up late:
+ *   opening another one could make two.
  * @throws Error if the command cannot be written for a shell.
  * @example await openInCmux(job, programsOf(process.env)) // "opened"
  */
@@ -255,7 +259,8 @@ export async function openInCmux(
   const ran = await order(programs, create, times.commandMs);
   if (ran?.code === 0) return "opened";
   const old = new Set(before.workspaces.map(({ ref }) => ref));
-  const until = Date.now() + (isLate(ran) ? times.lookMs : 0);
+  const rejected = isRejected(ran);
+  const until = Date.now() + (rejected ? 0 : times.lookMs);
   for (;;) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- each look waits for the one before
     const { answered, workspaces } = await listWorkspaces(programs, times);
@@ -263,7 +268,10 @@ export async function openInCmux(
       return "opened";
     }
 
-    if (Date.now() >= until) return answered ? "not-opened" : "unknown";
+    if (Date.now() >= until) {
+      return rejected && answered ? "not-opened" : "unknown";
+    }
+
     // oxlint-disable-next-line eslint/no-await-in-loop -- it is a pause
     await sleep(times.pollMs);
   }
