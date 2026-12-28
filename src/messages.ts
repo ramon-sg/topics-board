@@ -250,6 +250,14 @@ Opciones:
       `No se pudo publicar con https, así que sigue con http. ${reason}`,
     noCertificates:
       "La dirección usa http. Es más segura con https: activa los certificados HTTPS de Tailscale en https://login.tailscale.com/admin/dns y corre otra vez topics-board link.",
+    oldPortRemoved: (port: number): string =>
+      `El panel también estaba publicado en el puerto ${port}, el que usaba antes. Ya no.`,
+    oldPortLeft: (port: number, command: string): string =>
+      `El panel sigue publicado en el puerto ${port}, el que usaba antes, y no se pudo quitar. Quítalo con ${command}.`,
+    oldPortUsed: (port: number, command: string): string =>
+      `En el puerto ${port}, que el panel publicaba antes, ahora responde otro programa, y tu red de Tailscale lo ve. No se tocó. Si no lo quieres, quítalo con ${command}.`,
+    oldPortMaybe: (port: number, command: string): string =>
+      `Tailscale también publica el puerto ${port}, donde ahora no responde nada. No se tocó, porque puede ser tuyo. Si es de un panel anterior, quítalo con ${command}.`,
     later:
       "Queda activado: si el panel está abierto, se publicará solo cuando se pueda. Para desactivarlo: topics-board link --off.",
     done: (url: string): string => `Panel en ${url}`,

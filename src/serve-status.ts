@@ -188,6 +188,26 @@ export function holderOf(
 }
 
 /**
+ * The ports that lead to the same port of this computer and nowhere else, as the panel
+ * publishes itself.
+ * @param serve - What tailscale says, parsed.
+ * @param host - The name of this computer.
+ * @returns Them.
+ * @example portsIn(serve, "mac.tail1.ts.net") // [{ port: 4790, scheme: "https" }]
+ */
+export function portsIn(
+  serve: Record<string, unknown>,
+  host: string,
+): Array<{ port: number; scheme: Scheme }> {
+  return Object.keys(part(serve, "TCP")).flatMap((key) => {
+    const port = Number(key);
+    const holder = holderOf(serve, port, host);
+
+    return holder.kind === "panel" ? [{ port, scheme: holder.scheme }] : [];
+  });
+}
+
+/**
  * The names of this computer that lead somewhere in a port.
  * @param sites - What is published in it.
  * @returns Them, in lower case.

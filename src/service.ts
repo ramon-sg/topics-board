@@ -40,6 +40,7 @@ import { tryLock } from "./lock.js";
 import { messages } from "./messages.js";
 import type { Output } from "./output.js";
 import { programsOf, type Programs } from "./programs.js";
+import { clearOldPorts } from "./old-ports.js";
 import { LinkError, linkNow } from "./publish.js";
 import { run } from "./run.js";
 import { textOf } from "./service-error.js";
@@ -251,6 +252,7 @@ class Service {
       warn(texts.otherSettings(boardFile(agentEnv)));
     }
 
+    await clearOldPorts(port, programsOf(this.#envWith(plist)), say);
     say(texts.next);
 
     return 0;

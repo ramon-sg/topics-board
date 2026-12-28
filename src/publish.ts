@@ -5,6 +5,7 @@
  */
 import { isObject } from "./json.js";
 import { messages } from "./messages.js";
+import { notePort } from "./noted-ports.js";
 import type { Programs } from "./programs.js";
 import { run, type Ran } from "./run.js";
 import {
@@ -12,6 +13,7 @@ import {
   isReadable,
   nameIn,
   oldNamesIn,
+  portsIn,
   type Holder,
   type Scheme,
 } from "./serve-status.js";
@@ -272,7 +274,11 @@ export async function publish(
   let scheme: Scheme = isCertified ? "https" : "http";
   // NOTE: what an older name left says the kind of the port.
   if (holder.kind !== "free") ({ scheme } = holder);
-  if (holder.kind !== "panel") await add(port, programs, host, scheme);
+  if (holder.kind !== "panel") {
+    await add(port, programs, host, scheme);
+    notePort(port, true, programs.env);
+  }
+
   if (scheme === "http" && isCertified && maySecure) {
     const problem = await secure(port, programs, host);
     if (problem === null) scheme = "https";
@@ -304,6 +310,7 @@ export async function unpublish(
   await takeAway(port, programs, holder.scheme);
   const after = await look(port, programs, host);
   if (after.kind !== "free") throw new LinkError(texts.stillThere(port));
+  notePort(port, false, programs.env);
 
   return "removed";
 }
@@ -323,4 +330,19 @@ export async function oldNames(
   const host = nameIn(await ask(programs, ["status", "--json"]));
 
   return oldNamesIn(await published(programs), port, host);
+}
+
+/**
+ * The ports of this computer published as the panel does: each leads to itself.
+ * @param programs - How to find tailscale.
+ * @returns Them, also those a person published in the same way.
+ * @throws LinkError if tailscale does not answer.
+ * @example await publishedPorts(programs) // [{ port: 4790, scheme: "https" }]
+ */
+export async function publishedPorts(
+  programs: Programs,
+): Promise<ReturnType<typeof portsIn>> {
+  const host = nameIn(await ask(programs, ["status", "--json"]));
+
+  return portsIn(await published(programs), host);
 }

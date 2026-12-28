@@ -1,7 +1,7 @@
 // Tests of `topics-board link`: the setting, the address and the QR.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { encode } from "uqr";
@@ -58,6 +58,7 @@ function setup(context, settings = { port: PORT, other: 1 }) {
   const said = [];
   return {
     ...t,
+    cache: s.programs.env.XDG_CACHE_HOME,
     file,
     said: () => said.join("\n"),
     settings: () => JSON.parse(readFileSync(file, "utf8")),
@@ -65,7 +66,7 @@ function setup(context, settings = { port: PORT, other: 1 }) {
       said.length = 0;
       return link(isOff, {
         env,
-        programs: t.programs,
+        programs: { ...t.programs, env: { ...t.programs.env, ...env } },
         say: (line) => said.push(line),
         warn: (line) => said.push(line),
         canDraw: true,
@@ -164,6 +165,74 @@ test("a Mac that was renamed is told its old name and how to remove it", async (
     assert.match(s.said(), /old\.tail1\.ts\.net/);
     assert.match(s.said(), new RegExp(`tailscale serve --http=${PORT} off`));
   }
+});
+
+const OLD = 4998;
+
+test("the port it had before is taken away once nothing answers there", async (context) => {
+  const s = setup(context, { port: OLD });
+  await s.run();
+  writeFileSync(s.file, JSON.stringify({ port: PORT }));
+
+  assert.equal(await s.run(), 0);
+  assert.deepEqual(s.serve(), web(PORT, to(PORT)));
+  assert.match(s.said(), new RegExp(`puerto ${OLD}`));
+  assert.equal(s.changes().at(-1), `serve --http=${OLD} off`);
+  await s.run();
+  assert.doesNotMatch(s.said(), new RegExp(`puerto ${OLD}`));
+});
+
+test("one with https is taken away as such, also with --off", async (context) => {
+  const s = setup(context, { port: OLD });
+  s.set({ status: CERTIFIED });
+  await s.run();
+  writeFileSync(s.file, JSON.stringify({ port: PORT }));
+
+  assert.equal(await s.run(true), 0);
+  assert.deepEqual(s.serve(), OTHERS);
+  assert.equal(s.changes().at(-1), `serve --https=${OLD} off`);
+});
+
+test("a port like it that this panel did not publish is only told, with the command", async (context) => {
+  const s = setup(context);
+  const serve = web(OLD, to(OLD));
+  s.set({ serve });
+
+  assert.equal(await s.run(), 0);
+  assert.ok(s.serve().TCP[OLD]);
+  assert.match(s.said(), new RegExp(`tailscale serve --http=${OLD} off`));
+});
+
+test("one of ours that cannot be taken away is told, with the command", async (context) => {
+  const s = setup(context, { port: OLD });
+  await s.run();
+  writeFileSync(s.file, JSON.stringify({ port: PORT }));
+  s.set({ keeps: true });
+  assert.equal(await s.run(), 0);
+  assert.match(s.said(), new RegExp(`tailscale serve --http=${OLD} off`));
+});
+
+test("the port before is left while a panel answers there, and told if it is another program", async (context) => {
+  let health = '{"ok":true,"name":"topics-board","version":"9.9.9"}';
+  const server = createServer((_request, response) => response.end(health));
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  context.after(() => server.close());
+  const { port } = server.address();
+  const s = setup(context, { port });
+  await s.run();
+  writeFileSync(s.file, JSON.stringify({ port: PORT }));
+
+  await s.run();
+  assert.doesNotMatch(s.said(), new RegExp(`${port} off`));
+  health = "hola";
+  await s.run();
+  assert.match(s.said(), new RegExp(`tailscale serve --http=${port} off`));
+  assert.ok(s.serve().TCP[port]);
+
+  // NOTE: of a port that was not published by the panel nothing is said while it is used.
+  rmSync(join(s.cache, "topics-board", "link"), { recursive: true });
+  await s.run();
+  assert.doesNotMatch(s.said(), new RegExp(`${port} off`));
 });
 
 test("link --off undoes both and leaves the rest", async (context) => {

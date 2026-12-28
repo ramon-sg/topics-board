@@ -4,6 +4,7 @@ import { healthOf, isTaken } from "./health.js";
 import { messages } from "./messages.js";
 import type { Output } from "./output.js";
 import { programsOf, type Programs } from "./programs.js";
+import { clearOldPorts } from "./old-ports.js";
 import { LinkError, oldNames, publish, unpublish } from "./publish.js";
 import { qrOf } from "./qr.js";
 
@@ -48,6 +49,7 @@ async function turnOn(command: LinkCommand): Promise<void> {
   say(texts.howTo);
   if (address.startsWith("http:")) say(notSecured ?? texts.noCertificates);
   if (!isRunning) say(texts.notRunning);
+  await clearOldPorts(port, programs, say);
   await tellOldNames(port, programs, say);
 }
 
@@ -78,6 +80,7 @@ async function turnOff(command: LinkCommand): Promise<void> {
   // NOTE: first the setting, or the panel would publish it again.
   const { port } = await updateConfig(env, { tailscale: false });
   say(texts.off[await unpublish(port, programs)](port));
+  await clearOldPorts(port, programs, say);
   await tellOldNames(port, programs, say);
 }
 

@@ -31,7 +31,7 @@ import { STOP_MS } from "../dist/server.js";
 import { service } from "../dist/service.js";
 import { mac } from "./fake-mac.mjs";
 import { launchctl } from "./fake-launchctl.mjs";
-import { tailscale } from "./fake-tailscale.mjs";
+import { OTHERS, tailscale, to, web } from "./fake-tailscale.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TOKEN = "gho_invented0000";
@@ -319,6 +319,23 @@ test("install, twice, a new version, status and remove", async (context) => {
 
   assert.equal(await s.run("remove"), 0);
   assert.match(s.said(), /no estaba instalado/);
+});
+
+test("installing takes away the link of the port it had before", async (context) => {
+  const s = await setup(context);
+  const old = s.port + 1 > 65_535 ? s.port - 1 : s.port + 1;
+  s.t.set({ serve: web(old, to(old)) });
+  await s.run("install");
+  assert.match(s.said(), new RegExp(`tailscale serve --http=${old} off`));
+
+  const ports = join(s.home, ".cache", "topics-board", "link", "ports.json");
+  mkdirSync(dirname(ports), { recursive: true, mode: 0o700 });
+  writeFileSync(ports, `[${old}]`);
+  assert.equal(await s.run("install"), 0, s.said());
+  assert.deepEqual(s.t.serve(), OTHERS);
+  s.t.set({ down: true });
+  assert.equal(await s.run("install"), 0, s.said());
+  assert.doesNotMatch(s.said(), /Tailscale/);
 });
 
 test("the service knows the folder of Claude of the person", async (context) => {
