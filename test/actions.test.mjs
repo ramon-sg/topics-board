@@ -8,7 +8,7 @@ import { programsOf } from "../dist/programs.js";
 import { TerminalError } from "../dist/terminal.js";
 import { readCheckout } from "../dist/worktrees.js";
 import { pr, topic } from "./fake-mac.mjs";
-import { boards, KEY, panel, STATUS, TOPIC, until } from "./panel.mjs";
+import { boards, KEY, panel, TOPIC, until } from "./panel.mjs";
 
 const topicOf = (id) =>
   `/api/topics/${encodeURIComponent(`acme/widgets:${id}`)}`;
@@ -274,13 +274,9 @@ test("stopping waits for the action that goes on", async (context) => {
   assert.equal((await closing).json.ok, true);
 });
 
-test("the page changes a few settings and the rest stays as written", async (context) => {
+test("the page changes two settings and the rest stays as written", async (context) => {
   const p = await panel(context);
-  const body = {
-    slots: 4,
-    terminal: "cmux",
-    permissions: { "Acme/Widgets": "auto" },
-  };
+  const body = { slots: 4, terminal: "cmux" };
   const { status, json } = await p.post("/api/config", JSON.stringify(body));
 
   assert.equal(status, 200);
@@ -289,14 +285,14 @@ test("the page changes a few settings and the rest stays as written", async (con
     other: 1,
     slots: 4,
     terminal: "cmux",
-    repos: { "acme/widgets": { path: p.main, permissions: "auto", note: "x" } },
+    repos: { "acme/widgets": { path: p.main, permissions: "free", note: "x" } },
   });
   const board = (await p.get("/api/board")).json;
   assert.deepEqual(
     [board.settings.slots, board.repos[0].permissions],
-    [4, "auto"],
+    [4, "free"],
   );
-  assert.deepEqual(p.log, ["config slots,terminal,permissions: ok"]);
+  assert.deepEqual(p.log, ["config slots,terminal: ok"]);
 });
 
 test("any other setting is refused and nothing is written", async (context) => {
@@ -311,44 +307,19 @@ test("any other setting is refused and nothing is written", async (context) => {
     [400, '{"startAtLogin":true}'],
     [400, '{"repos":{"acme/widgets":{"path":"/"}}}'],
     [400, '{"__proto__":{"slots":4}}'],
+    [400, '{"permissions":{"acme/widgets":"free"}}'],
+    [400, '{"permissions":{"acme/widgets":"auto"}}'],
+    [400, '{"slots":4,"permissions":{"acme/widgets":"free"}}'],
     [400, '{"slots":0}'],
     [400, '{"slots":21}'],
     [400, '{"slots":"4"}'],
     [400, '{"terminal":"rm"}'],
-    [400, '{"permissions":{"acme/widgets":"root"}}'],
-    [400, '{"permissions":["free"]}'],
-    [404, '{"permissions":{"acme/other":"auto"}}'],
-    [404, '{"permissions":{"__proto__":"auto"}}'],
   ]) {
     const answer = await p.post("/api/config", body);
     assert.equal(answer.status, status, body);
     assert.equal(typeof answer.json.error, "string");
   }
   assert.deepEqual(p.readFile(), before);
-});
-
-test("a repo is set free only from the Mac", async (context) => {
-  const p = await panel(context);
-  const phone = [
-    `Host: mac-ana:${p.port}`,
-    `Origin: http://mac-ana:${p.port}`,
-    `Tailscale-User-Login: ${STATUS.User[7].LoginName}`,
-    "X-Forwarded-For: 100.64.0.2",
-  ];
-  const set = (value, headers) =>
-    p.post(
-      "/api/config",
-      JSON.stringify({ permissions: { "acme/widgets": value } }),
-      headers,
-    );
-
-  assert.equal((await set("auto", phone)).status, 200);
-  const refused = await set("free", phone);
-  assert.equal(refused.status, 403);
-  assert.match(refused.json.error, /desde el Mac/);
-  assert.equal(p.readFile().repos["acme/widgets"].permissions, "auto");
-  assert.equal((await set("free")).status, 200);
-  assert.equal(p.readFile().repos["acme/widgets"].permissions, "free");
 });
 
 const decision = (title) => ({

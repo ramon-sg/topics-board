@@ -2,6 +2,12 @@
  * @file Who may use the panel. Its buttons open agents and delete folders, so a request passes
  * only if it comes from this computer or, through Tailscale, from its owner; and never from
  * the page of another site. Only the raw headers are looked at: node hides repeated ones.
+ *
+ * The limit: any program of this computer that reaches the port counts as local, also those of
+ * another user, and there is no password. The panel is for a Mac with one user, whose programs
+ * can already do all this without it. A program in a sandbox may reach the port and not the
+ * rest: it could press any button, also start a topic in a repo that is already `free`, but
+ * not make a repo `free`, which is only written in `board.json`.
  */
 import type { IncomingMessage } from "node:http";
 

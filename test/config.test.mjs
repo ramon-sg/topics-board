@@ -449,34 +449,3 @@ describe("updateConfig", () => {
     assert.deepEqual(s.read(), Object.assign({}, ...changes));
   });
 });
-
-test("changes the permissions of known repos and nothing else of them", async (context) => {
-  const tmp = mkdtempSync(join(tmpdir(), "topics-board-permissions-"));
-  context.after(() => rmSync(tmp, { recursive: true, force: true }));
-  const env = { HOME: tmp, XDG_CONFIG_HOME: tmp };
-  const file = boardFile(env);
-  mkdirSync(join(tmp, "agent-kitchen"));
-  const repos = {
-    "acme/widgets": { path: "/w", note: 1 },
-    "acme/api": { path: "bad", permissions: "auto" },
-  };
-  writeFileSync(file, JSON.stringify({ repos }));
-
-  const config = await updateConfig(env, {
-    permissions: { "acme/widgets": "free" },
-  });
-  assert.equal(config.repos["acme/widgets"].permissions, "free");
-  const written = JSON.parse(readFileSync(file, "utf8"));
-  assert.deepEqual(written, {
-    repos: {
-      ...repos,
-      "acme/widgets": { path: "/w", note: 1, permissions: "free" },
-    },
-  });
-
-  await assert.rejects(
-    updateConfig(env, { slots: 3, permissions: { "acme/new": "free" } }),
-    /acme\/new no está en board\.json/,
-  );
-  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), written);
-});

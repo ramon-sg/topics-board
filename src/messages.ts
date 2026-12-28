@@ -23,8 +23,6 @@ Opciones:
       `En ${file}, «${field}» tiene que ser ${expected}.`,
     unwritable: (file: string, reason: string): string =>
       `No se puede escribir ${file}: ${reason}`,
-    unknownRepo: (repo: string): string =>
-      `${repo} no está en board.json. Agrégalo con issue-flow topics setup en ese repo.`,
     busy: (lock: string): string =>
       `Otro proceso está escribiendo la configuración. Prueba de nuevo; si no hay ninguno, borra la carpeta ${lock}.`,
   },
@@ -150,8 +148,6 @@ Opciones:
       "Hay demasiadas ventanas mirando el panel. Cierra alguna y vuelve a intentar.",
     otherAction: "Ya se está haciendo otra cosa con ese tema. Espera un poco.",
     saved: "Guardado.",
-    freeFromMac:
-      "El modo libre deja a Claude trabajar sin pedir permiso, y solo se activa desde el Mac.",
     unknownSetting: (field: string): string =>
       `«${field}» no se puede cambiar desde el panel.`,
     badSetting: (field: string, expected: string): string =>

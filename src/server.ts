@@ -427,8 +427,7 @@ class Router {
     const { env } = this.#options;
     const body = await readJson(request);
     this.#assertRunning();
-    const isLocal = isLocalHost(request, this.port);
-    const change = changeOf(body, readConfig(env), isLocal);
+    const change = changeOf(body);
     this.#reader.showConfig(await updateConfig(env, change));
     this.#reader.readSoon(true);
     this.#log(`config ${Object.keys(change).join(",")}: ok`);

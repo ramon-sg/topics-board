@@ -29,7 +29,7 @@ import { messages } from "./messages.js";
 export const TERMINALS = ["auto", "cmux", "default"] as const;
 
 /** How much Claude may do without asking in a repo. */
-export const PERMISSIONS = ["auto", "free"] as const;
+const PERMISSIONS = ["auto", "free"] as const;
 
 /** A repo of this computer. */
 export interface RepoConfig {
@@ -53,12 +53,6 @@ export interface Config {
 
 /** The settings that are changed from here: all but the repos. */
 export type Settings = Omit<Config, "repos" | "repoProblems">;
-
-/** What may be changed at once. */
-export type ConfigChange = Partial<Settings> & {
-  /** Those of some repos that are already in the file. */
-  permissions?: Record<string, RepoConfig["permissions"]>;
-};
 
 /** The file cannot be used as it is; the message says why. */
 export class ConfigError extends Error {}
@@ -434,39 +428,8 @@ async function locked<T>(file: string, body: () => T): Promise<T> {
 }
 
 /**
- * The repos of the file with other permissions, and all else in them as written.
- * @param written - What the file says of them.
- * @param permissions - The new ones.
- * @returns A copy.
- * @throws ConfigError if a repo is not there.
- */
-function withPermissions(
-  written: unknown,
-  permissions: NonNullable<ConfigChange["permissions"]>,
-): Record<string, unknown> {
-  const repos = isObject(written) ? written : {};
-  const changes = new Map<string, unknown>();
-  for (const [repo, value] of Object.entries(permissions)) {
-    const key = repoKey(repos, repo);
-    const entry = key === undefined ? null : repos[key];
-    if (key === undefined || !isObject(entry)) {
-      throw new ConfigError(messages.config.unknownRepo(repo));
-    }
-
-    changes.set(key, { ...entry, permissions: value });
-  }
-
-  return Object.fromEntries(
-    Object.entries(repos).map(([key, entry]) => [
-      key,
-      changes.get(key) ?? entry,
-    ]),
-  );
-}
-
-/**
- * Changes settings in the file and keeps everything else as written. Of the repos only the
- * permissions change; any key that is not a setting is ignored.
+ * Changes settings in the file and keeps everything else as written. The repos and any key
+ * that is not a setting are ignored in the change.
  * @param env - The environment, which says where the file and the home are.
  * @param change - The settings to write.
  * @returns The file as it is now.
@@ -476,10 +439,9 @@ function withPermissions(
  */
 export async function updateConfig(
   env: NodeJS.ProcessEnv,
-  change: ConfigChange,
+  change: Partial<Settings>,
 ): Promise<Config> {
   const file = boardFile(env);
-  const { permissions } = change;
   const settings = Object.fromEntries(
     Object.entries(change).filter(
       ([key, value]) => Object.hasOwn(DEFAULTS, key) && value !== undefined,
@@ -488,15 +450,7 @@ export async function updateConfig(
 
   try {
     return await locked(file, () => {
-      const written = readData(file);
-      const data = {
-        ...written,
-        ...settings,
-        ...(permissions !== undefined && {
-          repos: withPermissions(written.repos, permissions),
-        }),
-      };
-
+      const data = { ...readData(file), ...settings };
       const config = configOf(data, file, env);
       writeData(file, data);
 
