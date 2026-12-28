@@ -166,7 +166,10 @@ const HUMAN_LABEL = "needs-human";
 /** The page of a session. */
 const SESSION_URL = "https://claude.ai/code/";
 
-/** Where each state goes when nothing else decides. */
+/** The state of a topic whose issue is there, and its PR is not. */
+const WITH_ISSUE = "with-issue";
+
+/** Where each state goes when nothing else decides: one with an issue, if it is being worked on. */
 const SECTIONS: Record<TopicState, Section> = {
   free: "next",
   blocked: "blocked",
@@ -202,6 +205,23 @@ function isToClose(listed: Listed, place: Place | undefined): boolean {
 }
 
 /**
+ * Whether nobody works on a topic: it is free, or it has its issue but no open PR and no
+ * session, as when the one that began it ended early.
+ * @param topic - It.
+ * @param place - What this computer has of it.
+ * @returns True if so, whoever may take it.
+ */
+function isUntaken(topic: Listed["topic"], place: Place | undefined): boolean {
+  if (place?.session) return false;
+
+  return (
+    topic.state === "free" ||
+    (topic.state === WITH_ISSUE &&
+      !topic.prs.some(({ state }) => state === "OPEN"))
+  );
+}
+
+/**
  * Decides where a card goes and why. What the PR asks comes first, then what is left to
  * close and then what the session asks.
  * @param situation - The topic and what this computer has of it.
@@ -218,12 +238,14 @@ function sectionOf(situation: Situation): { section: Section; reason: Reason } {
     return { section: "yours", reason: "session-waiting" };
   }
 
-  if (needsHuman && (state === "free" || state === "with-issue")) {
+  if (needsHuman && (state === "free" || state === WITH_ISSUE)) {
     return { section: "yours", reason: null };
   }
 
+  const section = isUntaken(listed.topic, place) ? "next" : SECTIONS[state];
+
   return {
-    section: starting ? "working" : SECTIONS[state],
+    section: starting ? "working" : section,
     reason: state === "unread" ? "unread" : null,
   };
 }
@@ -363,7 +385,7 @@ function cardOf(
     state,
     needsHuman,
     starting,
-    canStart: state === "free" && !needsHuman && !starting && !place?.session,
+    canStart: isUntaken(topic, place) && !needsHuman && !starting,
     issue,
     prs: prs.map(({ number, url, state: stage, draft, attention }) => ({
       number,
@@ -515,9 +537,7 @@ function concessionsOf(
 function usesSlot(card: Card): boolean {
   const { state, session } = card;
 
-  return (
-    state === "in-progress" || (state === "with-issue" && session !== null)
-  );
+  return state === "in-progress" || (state === WITH_ISSUE && session !== null);
 }
 
 /**
