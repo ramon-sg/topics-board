@@ -149,7 +149,6 @@ Opciones:
     tooManyClients:
       "Hay demasiadas ventanas mirando el panel. Cierra alguna y vuelve a intentar.",
     otherAction: "Ya se está haciendo otra cosa con ese tema. Espera un poco.",
-    noPreview: "Todavía no se puede ver qué se borraría al cerrar.",
     saved: "Guardado.",
     freeFromMac:
       "El modo libre deja a Claude trabajar sin pedir permiso, y solo se activa desde el Mac.",

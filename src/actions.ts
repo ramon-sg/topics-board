@@ -3,13 +3,14 @@
  * presses while it goes on gets the same answer.
  */
 import { buildBoard, type Card } from "./board.js";
-import { closeTopic, type CloseTools } from "./close.js";
+import { closePreview, closeTopic, type CloseTools } from "./close.js";
 import { ConfigError } from "./config.js";
 import { withoutHome } from "./home.js";
 import { HttpError, STATUS } from "./http.js";
 import { messages } from "./messages.js";
 import type { BoardInput } from "./places.js";
 import { withoutPaths } from "./problems.js";
+import type { ClosePreview } from "./preview.js";
 import type { Programs } from "./programs.js";
 import { UnreadError, type Reader } from "./reader.js";
 import { resumeTopic, startTopic, type TopicTools } from "./start.js";
@@ -29,13 +30,6 @@ export interface Answer {
   onlyTerminal?: true;
 }
 
-/** What closing a topic would delete that is in no commit because git ignores it. */
-export interface ClosePreview {
-  ignored: string[];
-  /** How many more there are. */
-  more: number;
-}
-
 /** What the actions need. */
 export interface ActionTools {
   programs: Programs;
@@ -45,8 +39,8 @@ export interface ActionTools {
   open?: TopicTools["open"];
   /** Closes a topic, if not as usual. */
   close?: typeof closeTopic;
-  /** Says what closing would delete. */
-  closePreview?: (card: Card, tools: CloseTools) => Promise<ClosePreview>;
+  /** Says what closing would delete, if not as usual. */
+  closePreview?: typeof closePreview;
   /** Writes a line of the log. */
   log: (line: string) => void;
 }
@@ -127,14 +121,10 @@ export class Actions {
    * @example (await actions.preview(card)).ignored
    */
   async preview(card: Card): Promise<ClosePreview> {
-    const { closePreview } = this.#tools;
-    if (closePreview === undefined) {
-      throw new HttpError(STATUS.unavailable, messages.server.noPreview);
-    }
-
+    const { closePreview: look = closePreview } = this.#tools;
     const { key } = card;
     const reading =
-      this.#previews.get(key) ?? closePreview(card, this.#closeTools(card));
+      this.#previews.get(key) ?? look(card, this.#closeTools(card));
 
     this.#previews.set(key, reading);
     try {

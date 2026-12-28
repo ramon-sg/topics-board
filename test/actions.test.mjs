@@ -1,9 +1,12 @@
 // Tests of what the buttons do, through the server: nothing real is opened or closed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { programsOf } from "../dist/programs.js";
 import { TerminalError } from "../dist/terminal.js";
+import { readCheckout } from "../dist/worktrees.js";
 import { pr, topic } from "./fake-mac.mjs";
 import { boards, KEY, panel, STATUS, TOPIC, until } from "./panel.mjs";
 
@@ -173,9 +176,6 @@ test("closing says that a worktree was deleted if there was one", async (context
 });
 
 test("what closing would delete can be seen before", async (context) => {
-  const without = await panel(context);
-  assert.equal((await without.get(`${TOPIC}/close`)).status, 503);
-
   const p = await panel(context, {
     tools: {
       closePreview: async (card, tools) => {
@@ -188,6 +188,72 @@ test("what closing would delete can be seen before", async (context) => {
   assert.equal(status, 200);
   assert.deepEqual(json, { ignored: ["list", "acme/widgets"], more: 3 });
   assert.equal((await p.get(`${topicOf("nope")}/close`)).status, 404);
+});
+
+test("the real preview is used, and what git cannot tell is an error", async (context) => {
+  const p = await panel(context, {
+    topics: [
+      topic("list", "done", {
+        prs: [pr({ state: "MERGED", mergedAt: "2027-01-10T10:00:00Z" })],
+      }),
+    ],
+    sources: () => ({
+      checkouts: async (repos) => ({
+        "acme/widgets": await readCheckout(
+          repos["acme/widgets"].path,
+          programsOf(process.env),
+        ),
+      }),
+    }),
+  });
+  const git = (cwd, ...args) =>
+    execFileSync("git", args, { cwd, stdio: "ignore" });
+  const wt = join(p.tmp, "list");
+  const user = ["-c", "user.name=Ana", "-c", "user.email=ana@example.com"];
+  git(p.main, "init", "-b", "main");
+  writeFileSync(join(p.main, ".gitignore"), ".env\n");
+  git(p.main, "add", ".");
+  git(p.main, ...user, "commit", "-m", "first");
+  git(p.main, "worktree", "add", "-b", "feat/list", wt);
+  writeFileSync(join(wt, ".env"), "KEY=1");
+
+  const seen = await p.get(`${TOPIC}/close`);
+  assert.deepEqual(
+    [seen.status, seen.json],
+    [200, { ignored: [".env"], more: 0 }],
+  );
+
+  const failing = await panel(context, {
+    tools: {
+      closePreview: async () => {
+        throw new Error("No se pudo ver.");
+      },
+    },
+  });
+  const failed = await failing.get(`${TOPIC}/close`);
+  assert.deepEqual(
+    [failed.status, failed.json],
+    [500, { error: "No se pudo ver." }],
+  );
+});
+
+test("a topic being opened is told as such to who closes it", async (context) => {
+  const seen = [];
+  const p = await panel(context, {
+    tools: {
+      open: async () => {
+        throw new TerminalError("No se sabe.", true);
+      },
+      close: async (_card, tools) => {
+        seen.push(...(await tools.read()).starting);
+        return "kept";
+      },
+    },
+  });
+  await p.post(`${TOPIC}/start`);
+  await p.post(`${TOPIC}/close`);
+
+  assert.deepEqual(seen, [KEY]);
 });
 
 test("stopping waits for the action that goes on", async (context) => {
