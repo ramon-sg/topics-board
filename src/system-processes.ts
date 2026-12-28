@@ -34,14 +34,14 @@ const LIMITS = { timeoutMs: 20_000, maxBytes: 32_000_000 };
 /** Where `lsof` is in a Mac: not in the `PATH` a program gets at login. */
 export const LSOF = "/usr/sbin/lsof";
 
-/** A line of `ps`: the pid, the one of its parent, the user and the program. */
-const LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*)$/gmu;
+/** A line of `ps`: the pid, the one of its parent, the user, its state and the program. */
+const LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S.*)$/gmu;
 
 /** How `lsof` writes in the C locale what is not plain: `\xc3`, `\n` or `\\`. */
 const ESCAPE = /\\(?:x([0-9a-f]{2})|([bfnrt\\]))/gu;
 
-/** How `ps` names a process that ended and whose parent has not noticed. */
-const ENDED = "<defunct>";
+/** The state that `ps` gives to a process that ended and whose parent has not noticed. */
+const ENDED = "Z";
 
 const LETTERS: Record<string, string> = {
   b: "\b",
@@ -109,19 +109,19 @@ export function systemProcesses(programs: Programs): Processes {
       const user = String(process.getuid?.() ?? "");
       const [folders, all] = await Promise.all([
         run(lsof, ["-w", "-a", "-u", user, "-d", "cwd", "-Fpn"], options),
-        run(ps, ["-axww", "-o", "pid=,ppid=,uid=,comm="], options),
+        run(ps, ["-axww", "-o", "pid=,ppid=,uid=,stat=,comm="], options),
       ]);
 
       const cwds = filesIn(folders.stdout);
       const found = [...all.stdout.matchAll(LINE)]
-        .map(([, pid, ppid, uid, program = ""]) => ({
+        .filter(([, , , , state = ""]) => !state.startsWith(ENDED))
+        .map(([, pid, ppid, uid, , program = ""]) => ({
           pid: Number(pid),
           ppid: Number(ppid),
           uid: Number(uid),
           program: program.trim(),
           cwd: cwds.get(Number(pid))?.at(-1) ?? null,
-        }))
-        .filter(({ program }) => !program.endsWith(ENDED));
+        }));
 
       // NOTE: `lsof` also ends with 1 when it says all it knows; this process has to be there.
       const isWhole =

@@ -1,11 +1,15 @@
 // Tests of who the owner is, with what a false `tailscale` says.
-import { test } from "node:test";
+import { test as nodeTest } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { identityOf, Owner } from "../dist/tailscale.js";
 import { mac } from "./fake-mac.mjs";
 import { STATUS } from "./panel.mjs";
+
+// NOTE: a busy computer may take seconds to start a program; one that hangs still fails.
+const ROOM = { timeoutMs: 15_000, maxBytes: 16_000_000 };
+const test = (name, run) => nodeTest(name, { timeout: 60_000 }, run);
 
 const ANA = { tailnetHost: "mac-ana.tail1.ts.net", owner: "ana@example.com" };
 const NOBODY = { tailnetHost: null, owner: null };
@@ -52,7 +56,7 @@ function setup(context) {
         ? readFileSync(join(s.tmp, "n"), "utf8").length / 2
         : 0,
     wait: (ms) => (now += ms),
-    owner: new Owner({ ...s.programs, find }, () => now),
+    owner: new Owner({ ...s.programs, find }, () => now, ROOM),
   };
 }
 

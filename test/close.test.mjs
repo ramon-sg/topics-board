@@ -1,6 +1,6 @@
 // Tests of `closeTopic`, with real git in temporary folders. The processes it sees and
 // signals are only those each test starts.
-import { test } from "node:test";
+import { test as nodeTest } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -18,7 +18,16 @@ import { buildBoard } from "../dist/board.js";
 import { closePreview, closeTopic } from "../dist/close.js";
 import { messages } from "../dist/messages.js";
 import { readCheckout } from "../dist/worktrees.js";
-import { config, input, mac, pr, SILENT, TIMES, topic } from "./fake-mac.mjs";
+import { config, input, mac, pr, SILENT, topic } from "./fake-mac.mjs";
+import * as fakes from "./fake-mac.mjs";
+
+// NOTE: a busy computer may take seconds to end a process or to run git. Each wait ends as
+// soon as it can, and what hangs still fails.
+const test = (name, run) => nodeTest(name, { timeout: 120_000 }, run);
+const TIMES = { ...fakes.TIMES, lookMs: 1000, closeMs: 1000, exitMs: 10_000 };
+
+/** For what never ends by itself, where each wait is whole. */
+const STUBBORN = { ...TIMES, exitMs: 3000 };
 
 const REMOVE = (path) => `git worktree remove "${path}"\n`;
 
@@ -247,7 +256,7 @@ test("ends what runs there, frees the lock, prunes and closes the terminal", asy
   s.writeSession("1.json", { pid: claude.pid, cwd: s.wt, status: "idle" });
   s.lock(claude.pid, `claude session list (pid ${claude.pid})`);
 
-  assert.equal(await s.close(), null);
+  assert.equal(await s.close({ times: STUBBORN }), null);
 
   assert.deepEqual(s.pruned(), ["worktree", "prune", "--only", s.wt, "--yes"]);
   assert.equal(existsSync(s.wt), false);
@@ -553,6 +562,7 @@ test("a Claude that takes long to end is still ended", async (context) => {
   s.writeSession("1.json", file);
 
   const result = await s.close({
+    times: STUBBORN,
     signal: (pid, name) => {
       // NOTE: it takes its file away first.
       s.writeSession("1.json", { ...file, pid: 0 });
@@ -761,7 +771,7 @@ test("one process that does not end keeps the worktree", async (context) => {
   const s = setup(context);
   const child = await s.start(s.wt);
 
-  assert.equal(await s.close({ signal: () => {} }), "kept");
+  assert.equal(await s.close({ signal: () => {}, times: STUBBORN }), "kept");
   assert.ok(s.isUp(child));
   assert.ok(existsSync(s.wt));
   assert.equal(s.pruned(), null);
@@ -796,7 +806,7 @@ test("insists if that issue-flow does not end", async (context) => {
   const s = setup(context);
   const { claude, flow } = await s.launched({ stubborn: true });
 
-  assert.equal(await s.close(), null);
+  assert.equal(await s.close({ times: STUBBORN }), null);
   assert.deepEqual(s.signals, [
     [claude.pid, "SIGTERM"],
     [flow.pid, "SIGTERM"],

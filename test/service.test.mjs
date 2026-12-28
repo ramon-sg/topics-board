@@ -50,8 +50,12 @@ async function freePort() {
   return port;
 }
 
+/** For what asks macOS itself how it reads the file. */
+const withPlutil = {
+  skip: process.platform === "darwin" ? false : "plutil is only on macOS",
+};
+
 const lint = (context, text) => {
-  if (process.platform !== "darwin") return;
   const file = join(mac(context).tmp, "x.plist");
   writeFileSync(file, text);
   execFileSync("/usr/bin/plutil", ["-lint", file]);
@@ -62,46 +66,57 @@ const lint = (context, text) => {
   );
 };
 
-test("the plist has only stable absolute paths and one variable", (context) => {
-  const text = plistOf(PLACES);
-  const data = lint(context, text);
-
-  assert.equal(text, plistOf(PLACES));
-  if (data === undefined) return;
-  const { ExitTimeOut: exit, ThrottleInterval: throttle, ...rest } = data;
-  assert.deepEqual(rest, {
-    Label: "com.ramon-sg.topics-board",
-    ProgramArguments: [PLACES.runtime, PLACES.cli, "serve"],
-    EnvironmentVariables: { PATH: PLACES.path },
-    RunAtLoad: true,
-    KeepAlive: { SuccessfulExit: false },
-    ProcessType: "Background",
-    StandardOutPath: PLACES.log,
-    StandardErrorPath: PLACES.log,
-  });
-  assert.ok(exit * 1000 > STOP_MS);
-  assert.ok(throttle >= 10);
+test("the same places give the same plist", () => {
+  assert.equal(plistOf(PLACES), plistOf({ ...PLACES }));
 });
 
-test("the folder of Claude goes in the plist only if there is one", (context) => {
-  const claude = `/Users/ana/<c> & "d" 'e'`;
+test(
+  "the plist has only stable absolute paths and one variable",
+  withPlutil,
+  (context) => {
+    const data = lint(context, plistOf(PLACES));
+    const { ExitTimeOut: exit, ThrottleInterval: throttle, ...rest } = data;
+    assert.deepEqual(rest, {
+      Label: "com.ramon-sg.topics-board",
+      ProgramArguments: [PLACES.runtime, PLACES.cli, "serve"],
+      EnvironmentVariables: { PATH: PLACES.path },
+      RunAtLoad: true,
+      KeepAlive: { SuccessfulExit: false },
+      ProcessType: "Background",
+      StandardOutPath: PLACES.log,
+      StandardErrorPath: PLACES.log,
+    });
+    assert.ok(exit * 1000 > STOP_MS);
+    assert.ok(throttle >= 10);
+  },
+);
+
+const claude = `/Users/ana/<c> & "d" 'e'`;
+
+test("the folder of Claude goes in the plist only if there is one", () => {
   const text = plistOf({ ...PLACES, claude });
   assert.ok(!text.includes("<c>"));
   assert.equal(claudeIn(text), claude);
   assert.equal(claudeIn(plistOf(PLACES)), null);
-  const data = lint(context, text);
-  if (data === undefined) return;
+});
+
+test("macOS reads that folder as it is", withPlutil, (context) => {
+  const data = lint(context, plistOf({ ...PLACES, claude }));
   assert.deepEqual(data.EnvironmentVariables, {
     PATH: PLACES.path,
     CLAUDE_CONFIG_DIR: claude,
   });
 });
 
-test("every value of the plist is escaped", (context) => {
-  const cli = `/Users/ana/<a> & "b" 'c'/cli.js`;
-  const data = lint(context, plistOf({ ...PLACES, cli }));
+const cli = `/Users/ana/<a> & "b" 'c'/cli.js`;
+
+test("every value of the plist is escaped", () => {
   assert.ok(!plistOf({ ...PLACES, cli }).includes("<a>"));
-  if (data !== undefined) assert.equal(data.ProgramArguments[1], cli);
+});
+
+test("macOS reads an escaped value as it was", withPlutil, (context) => {
+  const data = lint(context, plistOf({ ...PLACES, cli }));
+  assert.equal(data.ProgramArguments[1], cli);
 });
 
 test("the PATH has the folders of the programs, without those of a session", (context) => {

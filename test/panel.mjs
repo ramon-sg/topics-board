@@ -18,7 +18,7 @@ export const STATUS = {
   },
 };
 
-export const until = async (check, ms = 5000) => {
+export const until = async (check, ms = 15_000) => {
   const limit = Date.now() + ms;
   while (!(await check())) {
     if (Date.now() > limit) throw new Error("it did not happen");

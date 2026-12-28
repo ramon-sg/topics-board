@@ -69,9 +69,16 @@ export class Owner {
 
   #asking: Promise<void> | null = null;
 
-  constructor(programs: Programs, now: () => number = () => Date.now()) {
+  readonly #limits: typeof LIMITS;
+
+  constructor(
+    programs: Programs,
+    now: () => number = () => Date.now(),
+    limits: typeof LIMITS = LIMITS,
+  ) {
     this.#programs = programs;
     this.#now = now;
+    this.#limits = limits;
   }
 
   /**
@@ -122,7 +129,7 @@ export class Owner {
       const { code, stdout } = await run(file, ["status", "--json"], {
         cwd: "/",
         env: this.#programs.env,
-        ...LIMITS,
+        ...this.#limits,
       });
 
       if (code !== 0) return;
