@@ -25,6 +25,8 @@ export interface Sources {
   sessions: () => Session[];
   workspaces: () => Promise<Workspaces>;
   home: string;
+  /** Where the panel is published in the tailnet; null if it is not. */
+  link: () => string | null;
 }
 
 /** A repo of the settings, as the page shows it. */
@@ -44,6 +46,8 @@ export interface State extends Board {
   settings: Settings;
   /** Why the settings cannot be read now; those shown are from before. */
   settingsProblem: string | null;
+  /** The address of the panel for the phone; null if it is not published. */
+  link: string | null;
   repos: StateRepo[];
 }
 
@@ -180,6 +184,7 @@ export class Reader {
       refreshing: this.#isSlow,
       settings,
       settingsProblem: this.#settingsProblem,
+      link: this.#sources.link(),
       repos: Object.entries(repos).map(([repo, { permissions }]) => {
         const reading = this.#repos.get(repo);
         const at = reading?.good?.at;

@@ -8,10 +8,7 @@ import type { State } from "../src/reader.js";
 import { texts } from "./texts.js";
 
 /** What the server gives. */
-export interface PageState extends State {
-  /** The address for the phone; missing while the server does not give it. */
-  link?: string | null;
-}
+export type PageState = State;
 
 /** The sections with tickets. */
 export const COLUMNS = ["yours", "working", "next"] as const;

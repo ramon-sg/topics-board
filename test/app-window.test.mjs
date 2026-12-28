@@ -18,6 +18,7 @@ import { offlinePage } from "../dist/app/offline.js";
 import { placeOf, savedPlace } from "../dist/app/place.js";
 import { startService } from "../dist/app/service.js";
 import { Watch } from "../dist/app/watch.js";
+import { LABEL } from "../dist/launch-agent.js";
 
 const PORT = 4999;
 
@@ -229,19 +230,16 @@ describe("startService", () => {
     if (installed) {
       const agents = join(home, "Library", "LaunchAgents");
       mkdirSync(agents, { recursive: true });
-      writeFileSync(join(agents, "com.ramon-sg.topics-board.plist"), "");
+      writeFileSync(join(agents, `${LABEL}.plist`), "");
     }
     return { home, uid: 501, launchctl, log };
   }
 
-  test("starts the one of login", async (context) => {
+  test("starts the one `service install` leaves", async (context) => {
     const mac = fake(context, { installed: true, code: 0 });
 
     assert.equal(await startService(mac), "starting");
-    assert.equal(
-      readFileSync(mac.log, "utf8"),
-      "kickstart gui/501/com.ramon-sg.topics-board\n",
-    );
+    assert.equal(readFileSync(mac.log, "utf8"), `kickstart gui/501/${LABEL}\n`);
   });
 
   test("without it nothing is run", async (context) => {

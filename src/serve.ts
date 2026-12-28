@@ -1,11 +1,43 @@
 /** @file `topics-board serve`: keeps the panel running until it is told to end. */
+import { existsSync, fstatSync, ftruncateSync } from "node:fs";
 import { ConfigError, readConfig } from "./config.js";
 import { PackageError } from "./files.js";
+import { LABEL } from "./launch-agent.js";
 import { messages } from "./messages.js";
 import { startPanel, type Panel } from "./server.js";
 
 /** The signals that end it: of the system and of the keyboard. */
 const SIGNALS = ["SIGTERM", "SIGINT"] as const;
+
+/** The node or bun that runs this, and how often it is looked for. */
+export interface RunningRuntime {
+  file: string;
+  checkMs: number;
+}
+
+/** The one of this process. The path is that of its version, whatever started it. */
+const OWN_RUNTIME: RunningRuntime = { file: process.execPath, checkMs: 60_000 };
+
+/** How long the log of the service may be when it starts, in bytes. */
+const LOG_BYTES = 1_048_576;
+
+/** The descriptor launchd opens for what goes wrong, which is also that of the rest. */
+const LOG = 2;
+
+/**
+ * Empties the log if launchd started this and it is too long. In a terminal nothing is
+ * touched: a file there is of the user.
+ * @param env - Where launchd says which service it is.
+ */
+function trimLog(env: NodeJS.ProcessEnv): void {
+  if (env.XPC_SERVICE_NAME !== LABEL) return;
+  try {
+    const log = fstatSync(LOG);
+    if (log.isFile() && log.size > LOG_BYTES) ftruncateSync(LOG, 0);
+  } catch {
+    // NOTE: a long log is no reason not to start.
+  }
+}
 
 /**
  * Waits for a signal to end. A second one ends the process at once.
@@ -23,6 +55,24 @@ async function signalled(): Promise<void> {
         resolve();
       });
     }
+  });
+}
+
+/**
+ * Waits until the runtime is not there: an upgrade removed it, and the panel could not run
+ * `issue-flow` with it any more.
+ * @param runtime - It.
+ * @returns What to tell, when it happens.
+ */
+async function removed(runtime: RunningRuntime): Promise<string> {
+  return new Promise((resolve) => {
+    const timer = setInterval(() => {
+      if (existsSync(runtime.file)) return;
+      clearInterval(timer);
+      resolve(messages.server.runtimeGone(runtime.file));
+    }, runtime.checkMs);
+
+    timer.unref();
   });
 }
 
@@ -46,11 +96,12 @@ function textOf(error: unknown, port: number): string {
 }
 
 /**
- * Runs the panel until a signal ends it.
+ * Runs the panel until a signal ends it, or its runtime is removed.
  * @param env - The environment.
  * @param port - The port, instead of the one of the settings.
  * @param version - Of this package.
- * @returns The exit code: 1 if it could not start, and says why.
+ * @param runtime - What runs it.
+ * @returns The exit code: 1 if it could not start or has to be started again, and says why.
  * @throws Error if it could not for a reason nobody expects.
  * @example process.exitCode = await serve(process.env, undefined, "0.1.0")
  */
@@ -58,7 +109,9 @@ export async function serve(
   env: NodeJS.ProcessEnv,
   port: number | undefined,
   version: string,
+  runtime: RunningRuntime = OWN_RUNTIME,
 ): Promise<number> {
+  trimLog(env);
   let panel: Panel;
   let wanted = port ?? 0;
   try {
@@ -73,8 +126,10 @@ export async function serve(
   const ended = signalled();
   const url = `http://127.0.0.1:${panel.port}`;
   process.stdout.write(`${messages.server.listening(url)}\n`);
-  await ended;
+  const problem = await Promise.race([ended, removed(runtime)]);
+  if (problem) process.stderr.write(`${problem}\n`);
   await panel.stop();
 
-  return 0;
+  // NOTE: launchd starts it again only if it did not end well.
+  return problem ? 1 : 0;
 }

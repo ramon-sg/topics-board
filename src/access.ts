@@ -80,7 +80,7 @@ function onlyValue(request: Asked, wanted: string): string | null {
  * @param request - It.
  * @param port - The one of the panel.
  * @returns True for `127.0.0.1` and `localhost` with that port.
- * @example isLocalHost(request, 4780)
+ * @example isLocalHost(request, 4790)
  */
 export function isLocalHost(request: Asked, port: number): boolean {
   const host = onlyValue(request, "host")?.toLowerCase();
@@ -126,7 +126,7 @@ function isOwnPage(request: Asked): boolean {
  * @param request - It.
  * @param rules - The port and who the owner is.
  * @returns False in any doubt.
- * @example isAllowed(request, { port: 4780, tailnetHost: null, owner: null })
+ * @example isAllowed(request, { port: 4790, tailnetHost: null, owner: null })
  */
 export function isAllowed(request: Asked, rules: AccessRules): boolean {
   const isKnown = isLocalHost(request, rules.port)

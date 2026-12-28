@@ -36,7 +36,7 @@ function parse(url: string): URL | null {
  * @param url - It.
  * @param port - The one of the panel.
  * @returns False for any other scheme, name or port.
- * @example isOwnUrl("http://127.0.0.1:4780/", 4780) // true
+ * @example isOwnUrl("http://127.0.0.1:4790/", 4790) // true
  */
 export function isOwnUrl(url: string, port: number): boolean {
   const parsed = parse(url);

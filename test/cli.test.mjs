@@ -2,11 +2,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mac } from "./fake-mac.mjs";
+import { tailscale } from "./fake-tailscale.mjs";
+import { renderSheet } from "../dist/web/sheets.js";
+import { until } from "./panel.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const own = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
@@ -45,6 +54,11 @@ for (const args of [
   ["app", "nope"],
   ["app", "install", "more"],
   ["app", "install", "--port", "5000"],
+  ["link", "more"],
+  ["serve", "--off"],
+  ["service"],
+  ["service", "nope"],
+  ["service", "status", "--port", "5000"],
 ]) {
   test(`${args.join(" ")} is bad usage`, () => {
     const result = run("dist/cli.js", ...args);
@@ -143,12 +157,98 @@ for (const [cli, signal] of [
     const page = await (await fetch(url)).text();
     assert.match(page, /<title>Temas<\/title>/);
     const board = await (await fetch(`${url}/api/board`)).json();
-    assert.deepEqual([board.cards, board.settings.port], [[], 4780]);
+    assert.deepEqual([board.cards, board.settings.port], [[], 4790]);
 
+    // NOTE: the page and the app with its window hidden, which never leave by themselves.
+    for (const query of ["", "?quiet=1"]) {
+      const events = await fetch(`${url}/api/events${query}`);
+      assert.equal(events.status, 200);
+      events.text().catch(() => {});
+    }
+    const start = Date.now();
     panel.child.kill(signal);
     assert.equal(await panel.end, 0);
+    assert.ok(Date.now() - start < 10_000);
   });
 }
+
+test("with Tailscale down the panel works, and is published when it starts", async (context) => {
+  const s = mac(context);
+  const t = tailscale(s);
+  t.set({ down: true });
+  const other = createServer();
+  await new Promise((done) => other.listen(0, "127.0.0.1", done));
+  const { port } = other.address();
+  await new Promise((done) => other.close(done));
+  const env = { HOME: join(s.tmp, "home"), PATH: `${s.bin}:/usr/bin:/bin` };
+  const folder = join(env.HOME, ".config", "agent-kitchen");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(
+    join(folder, "board.json"),
+    JSON.stringify({ port, tailscale: true }),
+  );
+  const child = spawn(process.execPath, [join(ROOT, "dist/cli.js"), "serve"], {
+    env,
+    stdio: "ignore",
+  });
+  context.after(() => child.kill("SIGKILL"));
+  const board = async () => {
+    try {
+      return await (await fetch(`http://127.0.0.1:${port}/api/board`)).json();
+    } catch {
+      return null;
+    }
+  };
+  await until(async () => (await board()) !== null, 10_000);
+  assert.equal((await board()).link, null);
+
+  t.set({ down: false });
+  const link = `http://mac-ana.tail1.ts.net:${port}`;
+  await until(async () => (await board()).link === link, 15_000);
+  const settings = renderSheet(
+    { kind: "settings", slots: 1 },
+    { board: await board(), offline: false },
+  );
+  assert.ok(settings.text.includes(link));
+  const ended = new Promise((done) => child.on("close", done));
+  child.kill("SIGTERM");
+  assert.equal(await ended, 0);
+  assert.ok(t.serve().TCP[port].HTTP);
+});
+
+test("when an upgrade removes its runtime the panel ends, to be started again", async (context) => {
+  const s = mac(context);
+  s.script("tailscale", "exit 1");
+  const runtime = join(s.tmp, "runtime");
+  writeFileSync(runtime, "");
+  const main = join(s.tmp, "main.mjs");
+  writeFileSync(
+    main,
+    `import { serve } from ${JSON.stringify(join(ROOT, "dist/serve.js"))};
+process.exit(await serve(process.env, 0, "9.9.9", {
+  file: ${JSON.stringify(runtime)},
+  checkMs: 50,
+}));`,
+  );
+  const child = spawn(process.execPath, [main], {
+    env: { HOME: join(s.tmp, "home"), PATH: `${s.bin}:/usr/bin:/bin` },
+  });
+  context.after(() => child.kill("SIGKILL"));
+  let out = "";
+  let err = "";
+  child.stdout.on("data", (chunk) => (out += chunk));
+  child.stderr.on("data", (chunk) => (err += chunk));
+  let code;
+  child.on("close", (ended) => (code = ended));
+  await until(() => out.includes("http://"), 10_000);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(code, undefined);
+
+  rmSync(runtime);
+  await until(() => code !== undefined, 10_000);
+  assert.equal(code, 1);
+  assert.ok(err.includes(runtime), err);
+});
 
 test("a busy port ends with 1, says what to do and no other is tried", async (context) => {
   const other = createServer();

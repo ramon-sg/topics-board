@@ -17,6 +17,7 @@ import { ConfigError, homeOf, readConfig, updateConfig } from "./config.js";
 import { DecisionReader } from "./decisions.js";
 import { Events, type EventTimes } from "./events.js";
 import { readFiles, type PageFile } from "./files.js";
+import { NAME } from "./health.js";
 import {
   HttpError,
   readJson,
@@ -26,6 +27,7 @@ import {
   sendJson,
   STATUS,
 } from "./http.js";
+import { LinkKeeper } from "./link-keeper.js";
 import { messages } from "./messages.js";
 import { withoutPaths } from "./problems.js";
 import { programsOf, type Programs } from "./programs.js";
@@ -49,6 +51,8 @@ export interface PanelOptions {
   tools?: Pick<ActionTools, "open" | "close" | "closePreview">;
   readerTimes?: ReaderTimes;
   eventTimes?: Partial<EventTimes>;
+  /** How long an action is waited for when the panel ends. */
+  stopMs?: number;
   log?: (line: string) => void;
 }
 
@@ -58,9 +62,6 @@ export interface Panel {
   /** Ends it, after the actions that go on, if they do not take long. */
   stop: () => Promise<void>;
 }
-
-/** What the panel calls itself, so nobody takes another program for it. */
-const NAME = "topics-board";
 
 /** The only address where it listens. */
 const ADDRESS = "127.0.0.1";
@@ -74,8 +75,11 @@ const CHECK_MS = 5000;
 /** The most connections at once. */
 const MAX_CONNECTIONS = 200;
 
-/** How long an action is waited for when the panel ends. */
-const STOP_MS = 10_000;
+/**
+ * How long an action is waited for when the panel ends: a close should not be cut in half.
+ * The LaunchAgent gives it more than this.
+ */
+export const STOP_MS = 120_000;
 
 /** The addresses of a topic. */
 const TOPIC = /^\/api\/topics\/([^/]+)\/(decisions|start|resume|close)$/u;
@@ -126,6 +130,9 @@ class Router {
 
   readonly #decisions: DecisionReader;
 
+  /** Publishes the panel, if the settings ask for it. */
+  readonly link: LinkKeeper;
+
   /** The one it listens on. */
   port = 0;
 
@@ -143,6 +150,13 @@ class Router {
 
     this.#owner = new Owner(programs);
     void this.#owner.look();
+    this.link = new LinkKeeper({
+      config: () => readConfig(env),
+      programs,
+      log: this.#log,
+      onChange: () => this.#reader.publish(),
+    });
+
     const folder = sessionsFolder(env);
     this.#reader = new Reader(
       {
@@ -152,6 +166,7 @@ class Router {
         sessions: () => readSessions(folder),
         workspaces: async () => listWorkspaces(programs),
         home: this.#home,
+        link: () => this.link.current(),
         ...options.sources,
       },
       options.readerTimes,
@@ -195,16 +210,21 @@ class Router {
    */
   async stop(): Promise<void> {
     this.#isStopping = true;
+    this.link.stop();
     this.#events.close();
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
       this.#actions.stop(),
       new Promise((resolve) => {
-        timer = setTimeout(resolve, STOP_MS);
+        timer = setTimeout(resolve, this.#options.stopMs ?? STOP_MS);
       }),
     ]);
 
     clearTimeout(timer);
+    for (const what of this.#actions.running()) {
+      this.#log(`${what}: still running, the panel ends without it`);
+    }
+
     // NOTE: so the answers of those actions are written before their connections end.
     await new Promise((resolve) => {
       setImmediate(resolve);
@@ -471,7 +491,7 @@ async function listen(server: Server, port: number): Promise<number> {
  * @param options - Where things are and on which port.
  * @returns It, listening.
  * @throws Error if it cannot listen, with the code of the system.
- * @example const panel = await startPanel({ env: process.env, port: 4780, version })
+ * @example const panel = await startPanel({ env: process.env, port: 4790, version })
  */
 export async function startPanel(options: PanelOptions): Promise<Panel> {
   const router = new Router(options);
@@ -490,6 +510,7 @@ export async function startPanel(options: PanelOptions): Promise<Panel> {
   });
 
   router.port = await listen(server, options.port);
+  router.link.start(router.port);
 
   return {
     port: router.port,

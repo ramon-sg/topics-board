@@ -12,7 +12,7 @@ import { SAFE_HEADERS } from "../../dist/http.js";
 import { decisionsOf, scenes, session } from "./data.mjs";
 
 /** The one of the real panel, which may be open. */
-const REAL_PORT = 4780;
+const REAL_PORT = 4790;
 
 const { values: options } = parseArgs({
   options: {
@@ -96,7 +96,7 @@ function stateNow() {
       readAt: problem === undefined ? now.toISOString() : null,
       stale: problem !== undefined,
     })),
-    ...(options.link && { link: "http://mac-de-ana.ejemplo.ts.net:4780" }),
+    ...(options.link && { link: "http://mac-de-ana.ejemplo.ts.net:4790" }),
   };
 }
 

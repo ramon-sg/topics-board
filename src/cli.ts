@@ -4,8 +4,11 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { manageApp } from "./app-build.js";
 import { MAX_PORT, MIN_PORT } from "./config.js";
+import { link } from "./link.js";
 import { messages } from "./messages.js";
+import { TERMINAL } from "./output.js";
 import { serve } from "./serve.js";
+import { service } from "./service.js";
 
 /** The exit code of bad usage. */
 const BAD_USAGE = 2;
@@ -33,34 +36,6 @@ function portOf(written: string): number | null {
 }
 
 /**
- * What to do with the Mac app.
- * @param words - What follows `app`.
- * @returns It; null if it is not one thing it can do.
- */
-function appActionOf(words: string[]): "install" | "remove" | null {
-  const [action, ...others] = words;
-  if (others.length > 0) return null;
-
-  return action === "install" || action === "remove" ? action : null;
-}
-
-/**
- * Whether there is a command for some words.
- * @param words - What was written without its options.
- * @param hasPort - Whether it came with `--port`, which only `serve` takes.
- * @returns True also without any: that shows the help.
- */
-function isUnderstood(words: string[], hasPort: boolean): boolean {
-  const [command, ...others] = words;
-  if (command === "serve") return others.length === 0;
-  if (hasPort) return false;
-
-  return (
-    command === undefined || (command === "app" && appActionOf(others) !== null)
-  );
-}
-
-/**
  * Says what is wrong with how it was called.
  * @param text - It.
  * @returns The exit code.
@@ -69,6 +44,41 @@ function refuse(text: string): number {
   process.stderr.write(`${text}\n`);
 
   return BAD_USAGE;
+}
+
+/** What the commands need besides `serve`. */
+const COMMAND = { env: process.env, ...TERMINAL };
+
+/** The commands other than `serve`, by their words. */
+const COMMANDS: Partial<Record<string, (isOff: boolean) => Promise<number>>> = {
+  "app install": async () => manageApp("install", process.env, version()),
+  "app remove": async () => manageApp("remove", process.env, version()),
+  link: async (isOff) => link(isOff, COMMAND),
+  "service install": async () => service("install", COMMAND),
+  "service remove": async () => service("remove", COMMAND),
+  "service status": async () => service("status", COMMAND),
+};
+
+/**
+ * Whether what was asked is not a command, or has an option of another one.
+ * @param words - The words of the command.
+ * @param flags - The options.
+ * @param flags.port - Only for `serve`.
+ * @param flags.off - Only for `link`.
+ * @returns True if so.
+ */
+function isMisused(
+  words: string,
+  flags: { port?: string; off?: boolean },
+): boolean {
+  const isKnown =
+    words === "" || words === "serve" || Object.hasOwn(COMMANDS, words);
+
+  return (
+    !isKnown ||
+    (flags.port !== undefined && words !== "serve") ||
+    (flags.off === true && words !== "link")
+  );
 }
 
 /**
@@ -87,6 +97,7 @@ async function run(args: string[]): Promise<number> {
         help: { type: "boolean", short: "h" },
         version: { type: "boolean" },
         port: { type: "string" },
+        off: { type: "boolean" },
       },
     });
   } catch {
@@ -94,18 +105,17 @@ async function run(args: string[]): Promise<number> {
   }
 
   const { values: flags, positionals } = parsed;
-  const [command, ...others] = positionals;
-  const hasPort = flags.port !== undefined;
-  if (!isUnderstood(positionals, hasPort)) return refuse(unknown);
+  const words = positionals.join(" ");
+  if (isMisused(words, flags)) return refuse(unknown);
 
-  if (command === undefined || flags.version || flags.help) {
+  if (words === "" || flags.version || flags.help) {
     process.stdout.write(`${flags.version ? version() : messages.help}\n`);
 
     return 0;
   }
 
-  const action = appActionOf(others);
-  if (action !== null) return manageApp(action, process.env, version());
+  const command = COMMANDS[words];
+  if (command !== undefined) return command(flags.off ?? false);
 
   const port = flags.port === undefined ? undefined : portOf(flags.port);
   if (port === null) return refuse(messages.server.badPort);

@@ -60,7 +60,7 @@ export class ConfigError extends Error {}
 /** The settings of a file that says nothing. Publishing and starting at login are off. */
 const DEFAULTS: Settings = {
   slots: 10,
-  port: 4780,
+  port: 4790,
   terminal: "auto",
   tailscale: false,
   startAtLogin: false,
@@ -338,7 +338,7 @@ function configOf(
  * @returns It.
  * @throws ConfigError if it cannot be used, naming the field that is wrong. A repo that
  *   is wrong is told in `repoProblems` instead.
- * @example readConfig(process.env).port // 4780
+ * @example readConfig(process.env).port // 4790
  */
 export function readConfig(env: NodeJS.ProcessEnv): Config {
   const file = boardFile(env);

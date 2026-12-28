@@ -36,6 +36,7 @@ const boardOf = (topics, more = {}) => {
     refreshing: false,
     settings: { ...config(), repos: undefined, repoProblems: undefined },
     settingsProblem: null,
+    link: null,
     repos: [
       {
         repo: "acme/widgets",
@@ -537,10 +538,10 @@ test("the settings show the link only if there is one", () => {
       .text;
   assert.match(sheet({}), /topics-board link/u);
   assert.doesNotMatch(sheet({}), /Copiar enlace/u);
-  const link = "http://mac.example.ts.net:4780";
+  const link = "http://mac.example.ts.net:4790";
   assert.match(
     sheet({ link }),
-    /http:\/\/mac\.example\.ts\.net:4780.*Copiar enlace/su,
+    /http:\/\/mac\.example\.ts\.net:4790.*Copiar enlace/su,
   );
   assert.match(sheet({}), /aria-label="Uno menos"\s+aria-disabled="true"/u);
   assert.match(sheet({}), /acme\/widgets.*Automático/su);

@@ -218,7 +218,7 @@ test("the board has the settings and when each repo was read, without folders", 
   assert.equal(json.settingsProblem, null);
   assert.deepEqual(json.settings, {
     slots: 10,
-    port: 4780,
+    port: 4790,
     terminal: "auto",
     tailscale: false,
     startAtLogin: false,

@@ -10,6 +10,11 @@ Comandos:
   serve [--port <n>]  Abre el panel en este equipo, en el puerto de board.json.
   app install         Arma la app para Mac y la deja en ~/Applications.
   app remove          Borra la app y sus datos.
+  link [--off]        Publica el panel en tu red de Tailscale y muestra su dirección y un QR.
+                      Con --off deja de publicarlo.
+  service install     El panel arranca solo con la sesión de este Mac.
+  service remove      Quita ese arranque.
+  service status      Dice cómo va.
 
 Opciones:
   -h, --help  Muestra esta ayuda.
@@ -131,6 +136,8 @@ Opciones:
     noRepo: "No se encuentra el repo de ese tema en este equipo.",
   },
   server: {
+    runtimeGone: (file: string): string =>
+      `Ya no está ${file}, con lo que corre el panel; quizás lo quitó una actualización. El panel se cierra para abrirse con el nuevo. Si no vuelve solo, ábrelo otra vez.`,
     listening: (url: string): string => `Panel en ${url}`,
     portBusy: (port: number): string =>
       `El puerto ${port} está ocupado. Si el panel ya está abierto, úsalo en http://127.0.0.1:${port}. Si es otro programa, ciérralo o cambia «port» en board.json.`,
@@ -200,6 +207,133 @@ Opciones:
     removed: "Se borraron la app y sus datos. El panel sigue igual.",
     notRemoved: (reason: string): string => `No se pudo borrar: ${reason}`,
     notInstalled: "No está instalada.",
+  },
+  link: {
+    missing:
+      "No se encuentra Tailscale. Instala Tailscale en este equipo y en el teléfono, con la misma cuenta.",
+    silent: "Tailscale no responde. Ábrelo y vuelve a intentar.",
+    stopped: "Tailscale está apagado en este equipo. Enciéndelo.",
+    loggedOut:
+      "Tailscale no tiene una sesión en este equipo. Ábrelo y entra con tu cuenta.",
+    notReady:
+      "Tailscale todavía no está conectado. Espera un poco, o mira en su app si falta algo.",
+    noOwner:
+      "Tailscale no dice quién es el dueño de este equipo, quizás porque tiene una etiqueta. El panel no podría saber quién entra, así que no se publica.",
+    used: (port: number, what: string): string =>
+      `Tailscale ya usa el puerto ${port} para otra cosa: ${what}. No se tocó. Quítala de ahí o cambia «port» en board.json.`,
+    path: (path: string): string => `algo en «${path}»`,
+    terminal: "un tailscale serve abierto en una terminal",
+    unknownUse: "algo que el panel no reconoce",
+    notAllowed: (url: string): string =>
+      `Tu red de Tailscale todavía no permite publicar. Actívalo en ${url} y vuelve a intentar.`,
+    unreadable:
+      "Tailscale respondió algo que el panel no entiende, así que no se cambió nada. Actualiza topics-board y mira tailscale serve status.",
+    notPanel: (port: number): string =>
+      `En el puerto ${port} responde otro programa, no el panel, así que no se publicó. Ciérralo o cambia «port» en board.json.`,
+    oldName: (name: string, port: number): string =>
+      `En Tailscale queda el nombre anterior de este equipo, ${name}, en el puerto ${port}. Ya no lleva al panel. Para borrarlo, vuelve a poner ese nombre en Tailscale, corre tailscale serve --http=${port} off, pon el nombre de ahora y corre topics-board link. No uses reset, que quita también lo demás que publicas.`,
+    failed: (reason: string): string =>
+      `Tailscale no pudo hacerlo${reason && `: ${reason}`}.`,
+    notKept: (port: number): string =>
+      `Tailscale dijo que sí, pero el panel no quedó publicado en el puerto ${port}. Mira tailscale serve status.`,
+    stillThere: (port: number): string =>
+      `Tailscale sigue publicando el puerto ${port}. Mira tailscale serve status.`,
+    later:
+      "Queda activado: si el panel está abierto, se publicará solo cuando se pueda. Para desactivarlo: topics-board link --off.",
+    done: (url: string): string => `Panel en ${url}`,
+    howTo:
+      "Ábrelo en el teléfono, con Tailscale encendido y tu misma cuenta. En el iPhone: Compartir y «Agregar a inicio».",
+    notRunning:
+      "El panel no está abierto ahora, así que la dirección todavía no responde. Ábrelo con topics-board serve, o que arranque solo con topics-board service install.",
+    off: {
+      removed: (port: number): string =>
+        `El panel ya no se publica en el puerto ${port}. Lo demás que publicas sigue igual.`,
+      none: (): string =>
+        "El panel no estaba publicado. Queda desactivado en board.json.",
+      renamed: (port: number): string =>
+        `Queda desactivado en board.json. En el puerto ${port} solo está el nombre anterior de este equipo, que no se tocó.`,
+      other: (port: number): string =>
+        `Queda desactivado en board.json. En el puerto ${port} Tailscale publica otra cosa, que no se tocó.`,
+    },
+  },
+  service: {
+    onlyMac:
+      "El arranque automático es solo para macOS. En este sistema abre el panel con topics-board serve.",
+    noRuntime:
+      "No se encuentra un Node 20 o posterior, ni Bun, que funcione al iniciar la sesión, fuera de un proyecto. Instala uno, por ejemplo con brew install node, y vuelve a intentar.",
+    noLaunchctl: "No se encuentra launchctl, que es parte de macOS.",
+    launchd: (reason: string): string =>
+      `macOS no pudo hacerlo (${reason}). Mira si topics-board está desactivado en Ajustes del Sistema, General, Ítems de inicio, y vuelve a intentar.`,
+    incomplete: (file: string): string =>
+      `El paquete de topics-board está incompleto: falta ${file}. Instálalo de nuevo.`,
+    notOurs: (file: string): string =>
+      `Ya hay algo con el nombre del panel y no lo puso topics-board: ${file}. No se tocó. Quítalo a mano y vuelve a intentar.`,
+    portBusy: (port: number): string =>
+      `El puerto ${port} está ocupado, y el panel lo necesita. Si lo tienes abierto en una terminal, ciérralo. Si es otro programa, ciérralo o cambia «port» en board.json. Luego corre topics-board service install.`,
+    busy: (lock: string): string =>
+      `Otro topics-board service está corriendo. Espera a que termine; si no hay ninguno, borra la carpeta ${lock}.`,
+    disk: (path: string, reason: string): string =>
+      `No se pudo trabajar en ${path}: ${reason}.`,
+    noPermission: "no hay permiso para escribir ahí",
+    noSpace: "no queda espacio en el disco",
+    noReason: "macOS no lo permitió",
+    stopping: (minutes: number): string =>
+      `Cerrando el panel que corre. Si está cerrando un tema, espera a que termine: hasta ${minutes} minutos.`,
+    waiting: (seconds: number): string =>
+      `Esperando a que el panel responda: hasta ${seconds} segundos.`,
+    restoring: "No funcionó. Volviendo a lo que había.",
+    finishing:
+      "Terminando el cambio de versión, para no dejar el panel cerrado. Después termina este comando.",
+    settingsLeft:
+      "No se pudo devolver «startAtLogin» a false en board.json. Cámbialo a mano.",
+    edited: (file: string): string =>
+      `${file} tenía cambios hechos a mano, y se reemplazó entero.`,
+    restored: (version: string): string =>
+      `Se deshizo la instalación, y corre otra vez la versión ${version}.`,
+    notRestored: (log: string): string =>
+      `Se intentó volver a la versión anterior, pero el panel no responde. Ahora no corre ninguna. Mira ${log} y corre otra vez topics-board service install.`,
+    nothingLeft: "El arranque automático no quedó instalado.",
+    asBefore:
+      "Se deshizo la instalación. El servicio que había sigue instalado y detenido, como antes.",
+    notStarted: (log: string, said: string): string =>
+      `El panel nuevo no responde.
+${
+  said === ""
+    ? "No escribió nada"
+    : `Dice:
+${said}
+Más`
+} en ${log}`,
+    installed: (version: string, url: string): string =>
+      `Listo: topics-board ${version} arranca con tu sesión y ya responde en ${url}`,
+    versioned: (names: string[]): string =>
+      `Solo se encontró en una carpeta de su versión: ${names.join(", ")}. Si lo actualizas, corre otra vez topics-board service install.`,
+    missing: (names: string[]): string =>
+      `No se encuentra: ${names.join(", ")}. Si los instalas después, corre otra vez topics-board service install.`,
+    otherSettings: (file: string): string =>
+      `El servicio no ve XDG_CONFIG_HOME, así que usa la configuración de ${file}.`,
+    next: "Para ver cómo va: topics-board service status. Para abrirlo en el teléfono: topics-board link.",
+    removed:
+      "El panel ya no arranca con tu sesión. Se borraron su servicio y su copia del programa.",
+    linkStays:
+      "Si lo publicaste para el teléfono, eso sigue. Para quitarlo: topics-board link --off.",
+    notInstalled:
+      "El arranque automático no estaba instalado. Se instala con topics-board service install.",
+    version: (version: string): string => `Versión instalada: ${version}`,
+    running: "Servicio: corriendo",
+    stopped: "Servicio: detenido",
+    lastExit: (code: string): string => `Última salida: ${code}`,
+    port: (port: number, version: string | null): string =>
+      `Puerto: ${port}, ${version === null ? "sin respuesta" : `responde la versión ${version}`}`,
+    link: (url: string | null): string =>
+      `Teléfono: ${url ?? "sin publicar. Se publica con topics-board link"}`,
+    noLink: (reason: string): string => `Teléfono: ${reason}`,
+    log: (file: string): string => `Registro: ${file}`,
+    program: (name: string, file: string | null): string =>
+      `${name}: ${file ?? "no se encuentra"}`,
+    ghReady: "gh tiene sesión: el servicio puede leer GitHub.",
+    ghNotReady:
+      "gh no pudo confirmar su sesión como la ve el servicio, que no usa las variables de tu terminal. Revisa la conexión, o entra con gh auth login.",
   },
   expected: {
     integer: (min: number, max: number): string =>

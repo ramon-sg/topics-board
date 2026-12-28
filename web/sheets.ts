@@ -400,7 +400,7 @@ function renderGroupSheet(view: View): Html {
  * @param address - It.
  * @returns It.
  */
-function renderPhone(address: string | null | undefined): Html {
+function renderPhone(address: string | null): Html {
   const said = texts.settings;
 
   return html`<div class="fld">

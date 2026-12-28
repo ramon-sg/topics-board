@@ -45,6 +45,7 @@
     "oxlint": "1.90.0",
     "oxlint-tsgolint": "7.0.2005",
     "prettier": "3.9.10",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "uqr": "0.1.3"
   }
 }
