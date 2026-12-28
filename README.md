@@ -11,9 +11,11 @@ A panel for the topics of [`issue-flow`](https://github.com/ramon-sg/issue-flow)
 
 The panel and its messages are in Spanish. It runs on your computer: there is no account and no server of ours.
 
+> **First version.** The tests pass on macOS and Linux, but it has not been used day to day yet: starting with the session, the Tailscale link from an iPhone, the installed app, and starting and closing real topics are still to be tried on a real computer.
+
 ## What it needs
 
-- **macOS.** On Linux, `serve` and `link` run, but not `service` or `app`, and starting a topic needs cmux or the macOS `open`, so there the panel is for looking and closing. It has not been tried on Linux yet.
+- **macOS.** On Linux, `serve` and `link` run, but not `service` or `app`, and starting a topic needs cmux or the macOS `open`, so there the panel is for looking and closing.
 - **Node 20 or later, or Bun.**
 - **`git`, and [`gh`](https://cli.github.com) logged in** (`gh auth login`).
 - **[Claude Code](https://code.claude.com)**, which does the work of each topic.
