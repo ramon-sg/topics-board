@@ -1,11 +1,34 @@
 /** @file `topics-board serve`: keeps the panel running until it is told to end. */
+import { fstatSync, ftruncateSync } from "node:fs";
 import { ConfigError, readConfig } from "./config.js";
 import { PackageError } from "./files.js";
+import { LABEL } from "./launch-agent.js";
 import { messages } from "./messages.js";
 import { startPanel, type Panel } from "./server.js";
 
 /** The signals that end it: of the system and of the keyboard. */
 const SIGNALS = ["SIGTERM", "SIGINT"] as const;
+
+/** How long the log of the service may be when it starts, in bytes. */
+const LOG_BYTES = 1_048_576;
+
+/** The descriptor launchd opens for what goes wrong, which is also that of the rest. */
+const LOG = 2;
+
+/**
+ * Empties the log if launchd started this and it is too long. In a terminal nothing is
+ * touched: a file there is of the user.
+ * @param env - Where launchd says which service it is.
+ */
+function trimLog(env: NodeJS.ProcessEnv): void {
+  if (env.XPC_SERVICE_NAME !== LABEL) return;
+  try {
+    const log = fstatSync(LOG);
+    if (log.isFile() && log.size > LOG_BYTES) ftruncateSync(LOG, 0);
+  } catch {
+    // NOTE: a long log is no reason not to start.
+  }
+}
 
 /**
  * Waits for a signal to end. A second one ends the process at once.
@@ -59,6 +82,7 @@ export async function serve(
   port: number | undefined,
   version: string,
 ): Promise<number> {
+  trimLog(env);
   let panel: Panel;
   let wanted = port ?? 0;
   try {

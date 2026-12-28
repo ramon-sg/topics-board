@@ -1,0 +1,374 @@
+// Tests of the automatic start, with a false `launchctl` and a home of their own.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:net";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chooseRuntime, pathOf, plistOf } from "../dist/launch-agent.js";
+import { STOP_MS } from "../dist/server.js";
+import { service } from "../dist/service.js";
+import { mac } from "./fake-mac.mjs";
+import { launchctl } from "./fake-launchctl.mjs";
+import { tailscale } from "./fake-tailscale.mjs";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const TOKEN = "gho_invented0000";
+const PLACES = {
+  runtime: "/opt/homebrew/bin/node",
+  cli: "/Users/ana/Library/Application Support/topics-board/current/bundle/cli.js",
+  log: "/Users/ana/Library/Logs/topics-board/topics-board.log",
+  path: "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+};
+
+async function freePort() {
+  const server = createServer();
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address();
+  await new Promise((done) => server.close(done));
+  return port;
+}
+
+const lint = (context, text) => {
+  if (process.platform !== "darwin") return;
+  const file = join(mac(context).tmp, "x.plist");
+  writeFileSync(file, text);
+  execFileSync("/usr/bin/plutil", ["-lint", file]);
+  return JSON.parse(
+    execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", file], {
+      encoding: "utf8",
+    }),
+  );
+};
+
+test("the plist has only stable absolute paths and one variable", (context) => {
+  const text = plistOf(PLACES);
+  const data = lint(context, text);
+
+  assert.equal(text, plistOf(PLACES));
+  if (data === undefined) return;
+  const { ExitTimeOut: exit, ThrottleInterval: throttle, ...rest } = data;
+  assert.deepEqual(rest, {
+    Label: "com.ramon-sg.topics-board",
+    ProgramArguments: [PLACES.runtime, PLACES.cli, "serve"],
+    EnvironmentVariables: { PATH: PLACES.path },
+    RunAtLoad: true,
+    KeepAlive: { SuccessfulExit: false },
+    ProcessType: "Background",
+    StandardOutPath: PLACES.log,
+    StandardErrorPath: PLACES.log,
+  });
+  assert.ok(exit * 1000 > STOP_MS);
+  assert.ok(throttle >= 10);
+});
+
+test("every value of the plist is escaped", (context) => {
+  const cli = `/Users/ana/<a> & "b" 'c'/cli.js`;
+  const data = lint(context, plistOf({ ...PLACES, cli }));
+  assert.ok(!plistOf({ ...PLACES, cli }).includes("<a>"));
+  if (data !== undefined) assert.equal(data.ProgramArguments[1], cli);
+});
+
+test("the PATH has the folders of the programs, without those of a session", (context) => {
+  const s = mac(context);
+  const folder = (...parts) => {
+    const path = join(s.tmp, ...parts);
+    mkdirSync(path, { recursive: true });
+    return path;
+  };
+  const put = (path, name) =>
+    writeFileSync(join(path, name), "#!/bin/sh\n", { mode: 0o755 });
+  const shims = folder("cmux-cli-shims", "abc");
+  const passing = folder("bun-node-1a2b");
+  const shell = folder("fnm_multishells", "12_34", "bin");
+  const good = folder("good", "bin");
+  const other = folder("other", "bin");
+  for (const path of [shims, passing, shell]) {
+    for (const name of ["claude", "node", "gh"]) put(path, name);
+  }
+  put(good, "gh");
+  put(good, "node");
+  put(other, "claude");
+  const PATH = [shims, passing, shell, other, "/usr/bin", good].join(":");
+
+  const { path } = pathOf({ HOME: join(s.tmp, "home"), PATH, GH_TOKEN: TOKEN });
+  const folders = path.split(":");
+  assert.ok(folders.includes(good) && folders.includes(other));
+  assert.deepEqual(folders.slice(-4), [
+    "/usr/bin",
+    "/bin",
+    "/usr/sbin",
+    "/sbin",
+  ]);
+  for (const bad of [shims, passing, shell]) assert.ok(!folders.includes(bad));
+  assert.equal(new Set(folders).size, folders.length);
+});
+
+test("the runtime is the first that works with a bare environment", async (context) => {
+  const s = mac(context);
+  const make = (name, body) => {
+    const folder = join(s.tmp, name);
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, name.split("-")[0]);
+    writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return file;
+  };
+  const home = join(s.tmp, "home");
+  const missing = join(s.tmp, "none", "node");
+  const shim = make("node-shim", "echo 'No version is set' >&2; exit 1");
+  const old = make("node-old", "echo v18.20.0");
+  const liar = make("node-liar", "echo hello");
+  const needy = make("node-needy", '[ -n "$SECRET" ] && echo v24.0.0');
+  const outside = make("bun-ok", '[ "$PWD" = / ] && echo 1.4.5');
+  const node = make("node-ok", "echo v24.23.0");
+  process.env.SECRET = "1";
+  context.after(() => delete process.env.SECRET);
+
+  const bad = [missing, shim, old, liar, needy];
+  assert.equal(await chooseRuntime([...bad, outside, node], home), outside);
+  assert.equal(await chooseRuntime([...bad, node], home), node);
+  assert.equal(await chooseRuntime(bad, home), null);
+});
+
+async function setup(context, more = {}) {
+  // NOTE: these run in order, and the folder of `mac` says what has to end.
+  let end = () => {};
+  context.after(() => end());
+  const s = mac(context);
+  const t = tailscale(s);
+  const l = launchctl(s);
+  end = l.end;
+  const home = join(s.tmp, "home");
+  const source = join(s.tmp, "npx-cache", "topics-board");
+  mkdirSync(join(home, ".config", "agent-kitchen"), { recursive: true });
+  const board = join(home, ".config", "agent-kitchen", "board.json");
+  const port = await freePort();
+  writeFileSync(board, JSON.stringify({ port, other: 1 }));
+
+  /** The package as another version of it, in a folder that goes away. */
+  const release = (version) => {
+    cpSync(join(ROOT, "bundle"), join(source, "bundle"), { recursive: true });
+    writeFileSync(
+      join(source, "package.json"),
+      JSON.stringify({ name: "topics-board", version, type: "module" }),
+    );
+  };
+  release("1.0.0");
+
+  const said = [];
+  const env = {
+    HOME: home,
+    PATH: `${s.bin}:/usr/bin:/bin`,
+    GH_TOKEN: TOKEN,
+    ANTHROPIC_API_KEY: TOKEN,
+  };
+  const run = async (what, options = {}) => {
+    said.length = 0;
+    return service(what, {
+      env,
+      source,
+      platform: "darwin",
+      uid: 501,
+      runtimes: [process.execPath],
+      times: { healthMs: 15_000, stopMs: 15_000, pollMs: 50 },
+      say: (line) => said.push(line),
+      warn: (line) => said.push(line),
+      canDraw: false,
+      ...more,
+      ...options,
+    });
+  };
+  const support = join(home, "Library", "Application Support", "topics-board");
+
+  return {
+    ...s,
+    t,
+    l,
+    home,
+    port,
+    board,
+    release,
+    run,
+    support,
+    plist: join(
+      home,
+      "Library",
+      "LaunchAgents",
+      "com.ramon-sg.topics-board.plist",
+    ),
+    log: join(home, "Library", "Logs", "topics-board", "topics-board.log"),
+    said: () => said.join("\n"),
+    settings: () => JSON.parse(readFileSync(board, "utf8")),
+    health: async () =>
+      (await fetch(`http://127.0.0.1:${port}/api/health`)).json(),
+  };
+}
+
+test("install, twice, a new version, status and remove", async (context) => {
+  const s = await setup(context);
+
+  assert.equal(await s.run("install"), 0, s.said());
+  assert.match(s.said(), new RegExp(`http://127\\.0\\.0\\.1:${s.port}`));
+  assert.deepEqual(await s.health(), { ok: true, version: "1.0.0" });
+  assert.deepEqual(s.settings(), {
+    port: s.port,
+    other: 1,
+    startAtLogin: true,
+  });
+  const first = readFileSync(s.plist, "utf8");
+  assert.equal(statSync(s.plist).mode & 0o777, 0o644);
+  assert.ok(first.includes(join(s.support, "current", "bundle", "cli.js")));
+  assert.ok(!first.includes(TOKEN));
+  assert.ok(!first.includes("npx-cache"));
+
+  assert.equal(await s.run("install"), 0, s.said());
+  assert.equal(readFileSync(s.plist, "utf8"), first);
+  assert.deepEqual(s.l.changes(), ["bootstrap", "bootout", "bootstrap"]);
+
+  for (const version of ["1.1.0", "1.2.0"]) {
+    s.release(version);
+    assert.equal(await s.run("install"), 0, s.said());
+    assert.deepEqual(await s.health(), { ok: true, version });
+  }
+  assert.equal(readFileSync(s.plist, "utf8"), first);
+  assert.deepEqual(readdirSync(s.support).sort(), [
+    "1.1.0",
+    "1.2.0",
+    "current",
+  ]);
+  assert.equal(readlinkSync(join(s.support, "current")), "1.2.0");
+
+  s.script("gh", `echo "Token: ${TOKEN}"; exit 0`);
+  assert.equal(await s.run("status"), 0, s.said());
+  assert.match(s.said(), /1\.2\.0/);
+  assert.match(s.said(), new RegExp(String(s.port)));
+  assert.ok(s.said().includes(s.log));
+  assert.ok(!s.said().includes(TOKEN));
+
+  // NOTE: the folder may have things of others, as the settings of the app.
+  writeFileSync(join(s.support, "theirs.txt"), "x");
+  assert.equal(await s.run("remove"), 0, s.said());
+  assert.equal(s.l.loaded(), null);
+  assert.ok(!existsSync(s.plist));
+  assert.deepEqual(readdirSync(s.support), ["theirs.txt"]);
+  assert.equal(s.settings().startAtLogin, false);
+  assert.match(s.said(), /topics-board link --off/);
+  assert.deepEqual(s.t.changes(), []);
+  await assert.rejects(s.health());
+
+  assert.equal(await s.run("remove"), 0);
+  assert.match(s.said(), /no estaba instalado/);
+});
+
+test("a gh without a session under launchd is told, never its token", async (context) => {
+  const s = await setup(context);
+  await s.run("install");
+  s.script(
+    "gh",
+    `[ -z "$GH_TOKEN" ] && echo "bad ${TOKEN}" >&2 && exit 1; exit 0`,
+  );
+
+  await s.run("status");
+  assert.match(s.said(), /gh auth login/);
+  assert.ok(!s.said().includes(TOKEN));
+});
+
+test("a plist that is not ours is not touched", async (context) => {
+  const s = await setup(context);
+  mkdirSync(dirname(s.plist), { recursive: true });
+  const theirs = "<plist><dict><key>Label</key></dict></plist>";
+  writeFileSync(s.plist, theirs);
+
+  for (const what of ["install", "remove"]) {
+    assert.equal(await s.run(what), 1);
+    assert.match(s.said(), /no lo puso topics-board/);
+    assert.equal(readFileSync(s.plist, "utf8"), theirs);
+  }
+  assert.deepEqual([s.l.changes(), existsSync(s.support)], [[], false]);
+  assert.equal(s.settings().startAtLogin, undefined);
+});
+
+test("a service with that name from another file is not touched", async (context) => {
+  const s = await setup(context);
+  s.l.load({ plist: "/Users/ana/other.plist", pid: 0 });
+  for (const what of ["install", "remove"]) {
+    assert.equal(await s.run(what), 1);
+    assert.match(s.said(), /\/Users\/ana\/other\.plist/);
+  }
+  assert.deepEqual(s.l.changes(), []);
+});
+
+test("a port used by another program is told before installing", async (context) => {
+  const s = await setup(context);
+  const server = createServer();
+  await new Promise((done) => server.listen(s.port, "127.0.0.1", done));
+  context.after(() => server.close());
+
+  assert.equal(await s.run("install"), 1);
+  assert.match(s.said(), new RegExp(`${s.port} está ocupado`));
+  assert.deepEqual([s.l.changes(), existsSync(s.plist)], [[], false]);
+});
+
+test("one that does not start says what its log says", async (context) => {
+  const s = await setup(context);
+  mkdirSync(dirname(s.log), { recursive: true });
+  writeFileSync(s.log, "from before\n");
+  writeFileSync(
+    join(s.tmp, "npx-cache", "topics-board", "bundle", "cli.js"),
+    'console.error("se rompió"); process.exit(1);',
+  );
+
+  const times = { healthMs: 1500, stopMs: 5000, pollMs: 50 };
+  assert.equal(await s.run("install", { times }), 1);
+  assert.match(s.said(), /se rompió/);
+  assert.doesNotMatch(s.said(), /from before/);
+  assert.ok(s.said().includes(s.log));
+});
+
+test("without a runtime that works nothing is installed", async (context) => {
+  const s = await setup(context, { runtimes: ["/nowhere/node"] });
+  assert.equal(await s.run("install"), 1);
+  assert.match(s.said(), /Node 20/);
+  assert.ok(!existsSync(s.plist) && !existsSync(s.support));
+});
+
+test("a runtime in a folder of its version is warned of", async (context) => {
+  const s = await setup(context);
+  const folder = join(s.tmp, "node", "24.23.0", "bin");
+  mkdirSync(folder, { recursive: true });
+  symlinkSync(realpathSync(process.execPath), join(folder, "node"));
+  if (process.versions.bun !== undefined) return;
+
+  assert.equal(await s.run("install", { runtimes: [join(folder, "node")] }), 0);
+  assert.match(s.said(), /service install/);
+});
+
+test("in another system the service says it is only for macOS", async (context) => {
+  const s = await setup(context, { platform: "linux" });
+  for (const what of ["install", "remove", "status"]) {
+    assert.equal(await s.run(what), 1);
+    assert.match(s.said(), /macOS/);
+  }
+  assert.deepEqual(s.l.calls(), []);
+});
+
+test("a log over 1 MB starts again with the service", async (context) => {
+  const s = await setup(context);
+  mkdirSync(dirname(s.log), { recursive: true });
+  writeFileSync(s.log, "x".repeat(1_048_577));
+
+  assert.equal(await s.run("install"), 0, s.said());
+  assert.ok(statSync(s.log).size < 10_000);
+});

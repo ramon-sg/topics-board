@@ -26,6 +26,7 @@ import {
   sendJson,
   STATUS,
 } from "./http.js";
+import { LinkKeeper } from "./link-keeper.js";
 import { messages } from "./messages.js";
 import { withoutPaths } from "./problems.js";
 import { programsOf, type Programs } from "./programs.js";
@@ -71,8 +72,11 @@ const CHECK_MS = 5000;
 /** The most connections at once. */
 const MAX_CONNECTIONS = 200;
 
-/** How long an action is waited for when the panel ends. */
-const STOP_MS = 10_000;
+/**
+ * How long an action is waited for when the panel ends: a close should not be cut in half.
+ * The LaunchAgent gives it more than this.
+ */
+export const STOP_MS = 120_000;
 
 /** The addresses of a topic. */
 const TOPIC = /^\/api\/topics\/([^/]+)\/(decisions|start|resume|close)$/u;
@@ -123,6 +127,9 @@ class Router {
 
   readonly #decisions: DecisionReader;
 
+  /** Publishes the panel, if the settings ask for it. */
+  readonly link: LinkKeeper;
+
   /** The one it listens on. */
   port = 0;
 
@@ -140,6 +147,13 @@ class Router {
 
     this.#owner = new Owner(programs);
     void this.#owner.look();
+    this.link = new LinkKeeper({
+      config: () => readConfig(env),
+      programs,
+      log: this.#log,
+      onChange: () => this.#reader.publish(),
+    });
+
     const folder = sessionsFolder(env);
     this.#reader = new Reader(
       {
@@ -149,6 +163,7 @@ class Router {
         sessions: () => readSessions(folder),
         workspaces: async () => listWorkspaces(programs),
         home: this.#home,
+        link: () => this.link.current(),
         ...options.sources,
       },
       options.readerTimes,
@@ -192,6 +207,7 @@ class Router {
    */
   async stop(): Promise<void> {
     this.#isStopping = true;
+    this.link.stop();
     this.#events.close();
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
@@ -484,6 +500,7 @@ export async function startPanel(options: PanelOptions): Promise<Panel> {
   });
 
   router.port = await listen(server, options.port);
+  router.link.start(router.port);
 
   return {
     port: router.port,

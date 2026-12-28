@@ -1,3 +1,9 @@
 # topics-board
 
 A panel for the topics of `issue-flow`: what waits for you, what is being worked on and what can start, from your Mac or your phone. In development.
+
+## On the phone, and at login
+
+- `topics-board link` publishes the panel in your tailnet, only for you, and shows its address and a QR. `topics-board link --off` undoes it. It never touches what else you publish with `tailscale serve`, and never uses `funnel`.
+- `topics-board service install` starts the panel when you log in to your Mac, from a copy of its own in `~/Library/Application Support/topics-board`. Run it again after updating `topics-board`. `service status` says how it goes and `service remove` undoes it.
+- The service reads the port of `board.json` when it starts. To change it, run `topics-board link --off`, change it, and then run `service install` and `link` again.

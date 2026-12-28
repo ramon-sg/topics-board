@@ -1,0 +1,214 @@
+// Tests of the fixed link: what is published, what is never touched, and that it comes back.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
+import { linkNow, LinkError, publish, unpublish } from "../dist/publish.js";
+import { LinkKeeper } from "../dist/link-keeper.js";
+import { config, mac } from "./fake-mac.mjs";
+import { until } from "./panel.mjs";
+import { HOST, OTHERS, tailscale, to, web } from "./fake-tailscale.mjs";
+
+const PORT = 4999;
+const LINK = `http://${HOST}:${PORT}`;
+const PUBLISH = `serve --bg --http ${PORT} ${PORT}`;
+
+test("it is published once, in its port, and the rest stays", async (context) => {
+  const t = tailscale(mac(context));
+
+  assert.equal(await linkNow(PORT, t.programs), null);
+  assert.equal(await publish(PORT, t.programs), LINK);
+  assert.equal(await publish(PORT, t.programs), LINK);
+  assert.equal(await linkNow(PORT, t.programs), LINK);
+
+  assert.deepEqual(t.changes(), [PUBLISH]);
+  assert.deepEqual(t.serve(), web(PORT, to(PORT)));
+});
+
+for (const [name, serve, says] of [
+  ["another address", web(PORT, to(3000)), /http:\/\/127\.0\.0\.1:3000/],
+  [
+    "something else in another path",
+    web(PORT, { ...to(PORT), "/x": { Path: "/srv/x" } }),
+    /\/x/,
+  ],
+  ["a text", web(PORT, { "/": { Text: "hola" } }), /«\/»/],
+  ["https", web(PORT, to(PORT), { HTTPS: true }), /HTTPS/],
+  [
+    "a tcp forwarder",
+    { ...OTHERS, TCP: { [PORT]: { TCPForward: "127.0.0.1:5432" } } },
+    /127\.0\.0\.1:5432/,
+  ],
+  [
+    "funnel",
+    { ...web(PORT, to(PORT)), AllowFunnel: { [`${HOST}:${PORT}`]: true } },
+    /Funnel/,
+  ],
+  [
+    "a terminal",
+    { ...OTHERS, Foreground: { abc: web(PORT, to(PORT)) } },
+    /terminal/,
+  ],
+]) {
+  test(`a port used by ${name} is told and not touched`, async (context) => {
+    const t = tailscale(mac(context));
+    t.set({ serve });
+
+    await assert.rejects(publish(PORT, t.programs), (error) => {
+      assert.ok(error instanceof LinkError);
+      assert.match(error.message, says);
+      assert.match(error.message, new RegExp(String(PORT)));
+      return true;
+    });
+    assert.equal(await unpublish(PORT, t.programs), "other");
+    assert.equal(await linkNow(PORT, t.programs), null);
+    assert.deepEqual([t.changes(), t.serve()], [[], serve]);
+  });
+}
+
+test("a funnel or a terminal in another port does not matter", async (context) => {
+  const t = tailscale(mac(context));
+  const serve = {
+    ...OTHERS,
+    AllowFunnel: { [`${HOST}:443`]: true },
+    Foreground: { abc: web(8080, to(PORT)) },
+  };
+  t.set({ serve });
+
+  assert.equal(await publish(PORT, t.programs), LINK);
+  assert.deepEqual(t.serve().AllowFunnel, serve.AllowFunnel);
+  assert.deepEqual(t.serve().Foreground, serve.Foreground);
+});
+
+test("removing it leaves the others as they were", async (context) => {
+  const t = tailscale(mac(context));
+  assert.equal(await unpublish(PORT, t.programs), "none");
+  await publish(PORT, t.programs);
+
+  assert.equal(await unpublish(PORT, t.programs), "removed");
+  assert.deepEqual(t.serve(), OTHERS);
+  assert.deepEqual(t.changes(), [PUBLISH, `serve --http=${PORT} off`]);
+});
+
+test("a Mac that was renamed is published again with its new name", async (context) => {
+  const t = tailscale(mac(context));
+  t.set({ serve: web(PORT, to(PORT), undefined, "old.tail1.ts.net") });
+
+  assert.equal(await linkNow(PORT, t.programs), null);
+  assert.equal(await publish(PORT, t.programs), LINK);
+});
+
+for (const [name, state, says] of [
+  ["does not answer", { down: true }, /no responde/],
+  ["is off", { status: { BackendState: "Stopped" } }, /apagado/],
+  ["is logged out", { status: { BackendState: "NeedsLogin" } }, /sesión/],
+  ["is starting", { status: { BackendState: "Starting" } }, /todavía/],
+  [
+    "has no owner",
+    { status: { BackendState: "Running", Self: {}, User: {} } },
+    /dueño/,
+  ],
+  ["refuses", { refuses: "Access denied: operator" }, /Access denied/],
+  [
+    "has to be allowed to publish",
+    { refuses: "Serve is not enabled.\nhttps://login.tailscale.com/f/serve?x" },
+    /https:\/\/login\.tailscale\.com\/f\/serve\?x/,
+  ],
+  ["does not keep it", { forgets: true }, /no quedó/],
+]) {
+  test(`a tailscale that ${name} is told`, async (context) => {
+    const t = tailscale(mac(context));
+    t.set(state);
+
+    await assert.rejects(publish(PORT, t.programs), (error) => {
+      assert.ok(error instanceof LinkError);
+      assert.match(error.message, says);
+      return true;
+    });
+    assert.deepEqual(t.serve(), OTHERS);
+  });
+}
+
+test("no tailscale is told", async (context) => {
+  const { programs } = mac(context);
+  await assert.rejects(publish(PORT, programs), /Instala Tailscale/);
+});
+
+const TIMES = { lookMs: 10, firstMs: 40, mostMs: 100, renewMs: 60 };
+
+function keeper(context, more = {}) {
+  const t = tailscale(mac(context));
+  const known = { config: config({ tailscale: true, port: PORT }), links: [] };
+  const log = [];
+  const kept = new LinkKeeper(
+    {
+      config: () => known.config,
+      programs: t.programs,
+      log: (line) => log.push(line),
+      onChange: () => known.links.push(kept.current()),
+    },
+    { ...TIMES, ...more },
+  );
+  context.after(() => kept.stop());
+  return { ...t, kept, known, log };
+}
+
+test("a tailscale that starts after the panel is waited for, more and more slowly", async (context) => {
+  const k = keeper(context);
+  k.set({ down: true });
+  k.kept.start(PORT);
+  await until(() => k.calls().length >= 3);
+  assert.equal(k.kept.current(), null);
+  // NOTE: the same reason is told once.
+  assert.equal(k.log.length, 1);
+
+  k.set({ down: false });
+  await until(() => k.kept.current() === LINK);
+  assert.deepEqual([k.known.links, k.changes()], [[LINK], [PUBLISH]]);
+});
+
+test("one that is removed by someone comes back, and what is there is not published again", async (context) => {
+  const k = keeper(context);
+  k.kept.start(PORT);
+  await until(() => k.calls().length >= 8);
+  assert.deepEqual(k.changes(), [PUBLISH]);
+
+  k.set({ serve: OTHERS });
+  await until(() => k.changes().length === 2);
+  await until(() => k.serve().TCP[PORT] !== undefined);
+});
+
+test("nothing is published while it is off, nor in a port that is not of the settings", async (context) => {
+  const k = keeper(context);
+  k.known.config = config({ tailscale: false, port: PORT });
+  k.kept.start(PORT);
+  await sleep(400);
+  k.known.config = config({ tailscale: true, port: PORT + 1 });
+  await sleep(400);
+  assert.deepEqual(k.calls(), []);
+
+  k.known.config = config({ tailscale: true, port: PORT });
+  await until(() => k.kept.current() === LINK);
+  k.known.config = config({ tailscale: false, port: PORT });
+  await until(() => k.kept.current() === null);
+});
+
+test("Tailscale is not asked before it is time", async (context) => {
+  const good = keeper(context, { renewMs: 60_000 });
+  good.kept.start(PORT);
+  await until(() => good.kept.current() === LINK);
+  const bad = keeper(context, { firstMs: 60_000, mostMs: 60_000 });
+  bad.set({ down: true });
+  bad.kept.start(PORT);
+  await until(() => bad.log.length === 1);
+
+  await sleep(400);
+  assert.deepEqual([good.calls().length, bad.calls().length], [4, 1]);
+});
+
+test("ending leaves it published", async (context) => {
+  const k = keeper(context);
+  k.kept.start(PORT);
+  await until(() => k.kept.current() === LINK);
+  k.kept.stop();
+  assert.deepEqual(k.serve(), web(PORT, to(PORT)));
+});

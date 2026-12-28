@@ -2,11 +2,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mac } from "./fake-mac.mjs";
+import { tailscale } from "./fake-tailscale.mjs";
+import { until } from "./panel.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const own = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
@@ -41,6 +43,11 @@ for (const args of [
   ["serve", "more"],
   ["--port", "5000"],
   ["serve", "--port"],
+  ["link", "more"],
+  ["serve", "--off"],
+  ["service"],
+  ["service", "nope"],
+  ["service", "status", "--port", "5000"],
 ]) {
   test(`${args.join(" ")} is bad usage`, () => {
     const result = run("dist/cli.js", ...args);
@@ -127,6 +134,45 @@ for (const [cli, signal] of [
     assert.equal(await panel.end, 0);
   });
 }
+
+test("with Tailscale down the panel works, and is published when it starts", async (context) => {
+  const s = mac(context);
+  const t = tailscale(s);
+  t.set({ down: true });
+  const other = createServer();
+  await new Promise((done) => other.listen(0, "127.0.0.1", done));
+  const { port } = other.address();
+  await new Promise((done) => other.close(done));
+  const env = { HOME: join(s.tmp, "home"), PATH: `${s.bin}:/usr/bin:/bin` };
+  const folder = join(env.HOME, ".config", "agent-kitchen");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(
+    join(folder, "board.json"),
+    JSON.stringify({ port, tailscale: true }),
+  );
+  const child = spawn(process.execPath, [join(ROOT, "dist/cli.js"), "serve"], {
+    env,
+    stdio: "ignore",
+  });
+  context.after(() => child.kill("SIGKILL"));
+  const board = async () => {
+    try {
+      return await (await fetch(`http://127.0.0.1:${port}/api/board`)).json();
+    } catch {
+      return null;
+    }
+  };
+  await until(async () => (await board()) !== null, 10_000);
+  assert.equal((await board()).link, null);
+
+  t.set({ down: false });
+  const link = `http://mac-ana.tail1.ts.net:${port}`;
+  await until(async () => (await board()).link === link, 15_000);
+  const ended = new Promise((done) => child.on("close", done));
+  child.kill("SIGTERM");
+  assert.equal(await ended, 0);
+  assert.ok(t.serve().TCP[port].HTTP);
+});
 
 test("a busy port ends with 1, says what to do and no other is tried", async (context) => {
   const other = createServer();
