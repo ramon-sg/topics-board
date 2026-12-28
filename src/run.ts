@@ -13,6 +13,8 @@ export interface RunOptions {
   timeoutMs: number;
   /** The most it may write, in all. */
   maxBytes: number;
+  /** Stops it before. */
+  signal?: AbortSignal;
 }
 
 /** How a program ended. */
@@ -22,7 +24,7 @@ export interface Ran {
   stdout: string;
   stderr: string;
   /** Why it was stopped, if it was. */
-  stopped: "timeout" | "output" | null;
+  stopped: "timeout" | "output" | "signal" | null;
 }
 
 /**
@@ -54,7 +56,7 @@ export async function run(
   args: readonly string[],
   options: RunOptions,
 ): Promise<Ran> {
-  const { cwd, env, timeoutMs, maxBytes } = options;
+  const { cwd, env, timeoutMs, maxBytes, signal } = options;
 
   return new Promise((resolve) => {
     const out: Buffer[] = [];
@@ -83,6 +85,7 @@ export async function run(
      */
     const finish = (code: number | null, stopped: Ran["stopped"]): void => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
       resolve({
         code,
         stdout: Buffer.concat(out).toString("utf8"),
@@ -95,9 +98,14 @@ export async function run(
      * Stops it before its end.
      * @param why - The reason.
      */
-    const stop = (why: "timeout" | "output"): void => {
+    const stop = (why: Exclude<Ran["stopped"], null>): void => {
       stopGroup(child);
       finish(null, why);
+    };
+
+    /** Stops it because it was asked from outside. */
+    const abort = (): void => {
+      stop("signal");
     };
 
     const timer = setTimeout(() => stop("timeout"), timeoutMs);
@@ -122,5 +130,7 @@ export async function run(
       finish(null, null);
     });
     child.on("close", (code) => finish(code, null));
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
   });
 }

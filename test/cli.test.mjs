@@ -41,6 +41,10 @@ for (const args of [
   ["serve", "more"],
   ["--port", "5000"],
   ["serve", "--port"],
+  ["app"],
+  ["app", "nope"],
+  ["app", "install", "more"],
+  ["app", "install", "--port", "5000"],
 ]) {
   test(`${args.join(" ")} is bad usage`, () => {
     const result = run("dist/cli.js", ...args);
@@ -62,6 +66,12 @@ test("the package has the bundle and no runtime dependencies", () => {
   assert.deepEqual(pack.files.map((file) => file.path).sort(), [
     "LICENSE",
     "README.md",
+    "bundle/app/build-lock.json",
+    "bundle/app/build.mjs",
+    "bundle/app/icon.icns",
+    "bundle/app/main.cjs",
+    "bundle/app/offline.css",
+    "bundle/app/offline.html",
     "bundle/cli.js",
     "bundle/web/app.css",
     "bundle/web/index.html",
