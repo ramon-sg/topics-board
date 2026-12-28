@@ -116,7 +116,8 @@ function writtenIn(folder: string, file: string): Written | null {
 function readWritten(folder: string, ps?: string): Written[] {
   let files: string[];
   try {
-    files = readdirSync(folder);
+    // NOTE: sorted, because Bun gives them as the disk has them.
+    files = readdirSync(folder).toSorted();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;

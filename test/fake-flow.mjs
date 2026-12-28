@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { programsOf } from "../dist/programs.js";
 
 // Logs where and with what it runs; `install.sh` says what it does.
@@ -40,13 +41,23 @@ writeFileSync("args.txt", JSON.stringify([import.meta.url, ...process.argv.slice
 process.exitCode = spawnSync("sh", ["./answer.sh"], { stdio: "inherit" }).status;
 `;
 
+// NOTE: a program that was just told to end may still be writing there. The `maxRetries` of
+// `rmSync` is not enough: in Node 20 it does not look again for what appeared meanwhile.
+async function removeFolder(folder) {
+  const limit = Date.now() + 10_000;
+  for (;;) {
+    try {
+      return rmSync(folder, { recursive: true, force: true });
+    } catch (error) {
+      if (error.code !== "ENOTEMPTY" || Date.now() > limit) throw error;
+      await sleep(50);
+    }
+  }
+}
+
 export function sandbox(context) {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "topics-board-flow-")));
-  // NOTE: a program that was just told to end may still be writing here.
-  const retries = { maxRetries: 10, retryDelay: 100 };
-  context.after(() =>
-    rmSync(tmp, { recursive: true, force: true, ...retries }),
-  );
+  context.after(() => removeFolder(tmp));
   const bin = join(tmp, "bin");
   mkdirSync(bin);
   writeFileSync(join(bin, "npm"), INSTALLER(tmp), { mode: 0o755 });
