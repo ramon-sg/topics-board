@@ -27,6 +27,8 @@ export interface Sources {
   home: string;
   /** Where the panel is published in the tailnet; null if it is not. */
   link: () => string | null;
+  /** The version of the panel. */
+  version: string;
 }
 
 /** A repo of the settings, as the page shows it. */
@@ -48,6 +50,8 @@ export interface State extends Board {
   settingsProblem: string | null;
   /** The address of the panel for the phone; null if it is not published. */
   link: string | null;
+  /** The version of the panel: a page of another one loads itself again. */
+  version: string;
   repos: StateRepo[];
 }
 
@@ -120,7 +124,7 @@ function signatureOf(state: State): string {
 /** Reads everything and keeps it. There is one for the server. */
 export class Reader {
   /** The topics being opened. */
-  readonly starting = new Starting();
+  readonly starting: Starting;
 
   /** Called with the state each time it shows something else. */
   onChange: (state: State) => void = () => {};
@@ -161,7 +165,12 @@ export class Reader {
   /** Who waits for something to show. */
   #waiting: Array<() => void> = [];
 
-  constructor(sources: Sources, times: ReaderTimes = TIMES) {
+  constructor(
+    sources: Sources,
+    times: ReaderTimes = TIMES,
+    starting: Starting = new Starting(),
+  ) {
+    this.starting = starting;
     this.#sources = sources;
     this.#times = times;
   }
@@ -185,6 +194,7 @@ export class Reader {
       settings,
       settingsProblem: this.#settingsProblem,
       link: this.#sources.link(),
+      version: this.#sources.version,
       repos: Object.entries(repos).map(([repo, { permissions }]) => {
         const reading = this.#repos.get(repo);
         const at = reading?.good?.at;

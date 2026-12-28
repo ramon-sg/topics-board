@@ -35,6 +35,7 @@ import { Reader, type ReaderTimes, type Sources } from "./reader.js";
 import { readRepo } from "./repos.js";
 import { readSessions, sessionsFolder } from "./sessions.js";
 import { changeOf } from "./settings.js";
+import { keptStarts, Starting } from "./starting.js";
 import { Owner } from "./tailscale.js";
 import { readCheckouts } from "./worktrees.js";
 
@@ -167,9 +168,11 @@ class Router {
         workspaces: async () => listWorkspaces(programs),
         home: this.#home,
         link: () => this.link.current(),
+        version: options.version,
         ...options.sources,
       },
       options.readerTimes,
+      new Starting(Date.now, keptStarts(env, options.port)),
     );
 
     this.#events = new Events(this.#reader, options.eventTimes);

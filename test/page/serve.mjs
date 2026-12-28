@@ -5,6 +5,7 @@
  *   npm run dev:page -- [--port <n>] [--scene usual|many|quiet|empty] [--link]
  */
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
 import { buildBoard } from "../../dist/board.js";
 import { readFiles } from "../../dist/files.js";
@@ -35,6 +36,7 @@ const ACTION_MS = 1500;
 const APPEARS_MS = 4000;
 const BEAT_MS = 25_000;
 const files = readFiles();
+const { version } = createRequire(import.meta.url)("../../package.json");
 const { repos, sessions } = scene(Date.now());
 const topics = repos.flatMap((data) => data.topics ?? []);
 const closed = new Set(["cuenta", "primer-local"]);
@@ -90,13 +92,14 @@ function stateNow() {
     refreshing: false,
     settings,
     settingsProblem: null,
+    version,
     repos: repos.map(({ repo, problem }, index) => ({
       repo,
       permissions: index === 1 ? "free" : "auto",
       readAt: problem === undefined ? now.toISOString() : null,
       stale: problem !== undefined,
     })),
-    ...(options.link && { link: "http://mac-de-ana.ejemplo.ts.net:4790" }),
+    ...(options.link && { link: "https://mac-de-ana.ejemplo.ts.net:4790" }),
   };
 }
 

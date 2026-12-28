@@ -2,8 +2,15 @@
 import { Deeds } from "./deeds.js";
 import { Live } from "./live.js";
 import { Page } from "./page.js";
+import { Renewal } from "./renewal.js";
 import { closableKeys, FILTERS, TABS } from "./state.js";
 import { texts } from "./texts.js";
+
+/** The version of the package, which the bundle writes here. */
+declare const PAGE_VERSION: string;
+
+/** How often it is looked at whether the panel is of another version. */
+const RENEWAL_MS = 5000;
 
 const page = new Page();
 const live = new Live({
@@ -113,3 +120,5 @@ document.addEventListener("click", (event) => {
 
 page.draw();
 live.start();
+const renewal = new Renewal(PAGE_VERSION, page, deeds);
+setInterval(() => renewal.look(), RENEWAL_MS);

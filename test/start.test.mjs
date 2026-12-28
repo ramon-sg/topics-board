@@ -1,11 +1,17 @@
 // Tests of `startTopic` and `resumeTopic`: what opens the terminal is false.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { buildBoard } from "../dist/board.js";
 import { resumeTopic, startTopic } from "../dist/start.js";
-import { Starting } from "../dist/starting.js";
+import { keptStarts, Starting } from "../dist/starting.js";
 import { TerminalError } from "../dist/terminal.js";
 import { config, input, mac, pr, topic } from "./fake-mac.mjs";
 
@@ -370,4 +376,71 @@ test("does not resume one with a session, without an open PR or a guard", async 
   rmSync(join(s.main, ".claude"), { recursive: true });
   assert.deepEqual(await s.resume(read), no("no-guard"));
   assert.deepEqual(s.jobs, []);
+});
+
+const LIMIT = 600_000;
+
+/** What a panel keeps of its starts in a folder of the test, and how to look at the file. */
+function kept(context, port = 4999) {
+  const s = mac(context);
+  const file = join(s.tmp, "cache", "topics-board", "starts", `${port}.json`);
+  const make = (now, other = port) =>
+    new Starting(() => now, keptStarts(s.programs.env, other));
+  return {
+    make,
+    file,
+    write: (text) => {
+      mkdirSync(join(file, ".."), { recursive: true, mode: 0o700 });
+      writeFileSync(file, text);
+    },
+  };
+}
+
+test("a panel that starts again remembers what it was opening", async (context) => {
+  const k = kept(context);
+  const first = k.make(1000);
+  first.begin(KEY, "resume");
+  first.begin("acme/widgets:cart", "start");
+  first.begin("acme/widgets:gone", "start");
+  first.end("acme/widgets:gone");
+  assert.equal(statSync(k.file).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(join(k.file, "..")), ["4999.json"]);
+
+  const again = k.make(2000);
+  assert.deepEqual([...again.keys()], [KEY, "acme/widgets:cart"]);
+  assert.equal(again.begin(KEY, "start"), false);
+  // NOTE: one that is resumed had its PR before.
+  const card = (key) => ({ key, prs: [pr()], session: null });
+  again.settle([card(KEY), card("acme/widgets:cart")]);
+  assert.deepEqual([...k.make(3000).keys()], [KEY]);
+
+  // NOTE: another panel, opened for a while in another port, has its own.
+  assert.equal(k.make(3000, 4998).keys().size, 0);
+  assert.equal(k.make(1000 + LIMIT).keys().size, 0);
+});
+
+for (const [name, text] of [
+  ["is cut in half", '[["acme/widgets:list",{"at":10'],
+  ["is not a list", '{"a":1}'],
+  ["has other things", '[1,["a"],["b",{"at":"x","kind":"start"}],["c",null]]'],
+  ["has another kind", '[["a",{"at":1000,"kind":"other"}]]'],
+  ["is from later", '[["a",{"at":900000,"kind":"start"}]]'],
+]) {
+  test(`a file of starts that ${name} is as none`, (context) => {
+    const k = kept(context);
+    k.write(text);
+    const starting = k.make(2000);
+    assert.equal(starting.keys().size, 0);
+    assert.equal(starting.begin(KEY, "start"), true);
+    assert.deepEqual([...k.make(2000).keys()], [KEY]);
+  });
+}
+
+test("without a place to keep them, they are only in memory", (context) => {
+  const s = mac(context);
+  writeFileSync(join(s.tmp, "file"), "");
+  const env = { XDG_CACHE_HOME: join(s.tmp, "file") };
+  const starting = new Starting(() => 1, keptStarts(env, 4999));
+  assert.equal(starting.begin(KEY, "start"), true);
+  assert.deepEqual([...starting.keys()], [KEY]);
 });

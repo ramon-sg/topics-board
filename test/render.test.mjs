@@ -37,6 +37,7 @@ const boardOf = (topics, more = {}) => {
     settings: { ...config(), repos: undefined, repoProblems: undefined },
     settingsProblem: null,
     link: null,
+    version: "1.0.0",
     repos: [
       {
         repo: "acme/widgets",

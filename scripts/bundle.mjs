@@ -2,7 +2,13 @@
  * @file Makes what the package publishes: the program and the page. The modules of the page
  * also go one by one to `dist/web`, for the tests.
  */
-import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -10,6 +16,10 @@ import { build } from "esbuild";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PAGE = join(ROOT, "web");
 const OUT = join(ROOT, "bundle", "web");
+
+const { version } = JSON.parse(
+  readFileSync(join(ROOT, "package.json"), "utf8"),
+);
 
 const files = readdirSync(PAGE);
 const modules = files.filter((name) => name.endsWith(".ts"));
@@ -36,6 +46,8 @@ await Promise.all([
     absWorkingDir: ROOT,
     entryPoints: ["web/app.ts"],
     outfile: "bundle/web/app.js",
+    // NOTE: the page compares it with the one of the panel that answers.
+    define: { PAGE_VERSION: JSON.stringify(version) },
     bundle: true,
     minify: true,
     format: "iife",

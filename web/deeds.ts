@@ -107,6 +107,9 @@ export class Deeds {
 
   #saving: ReturnType<typeof setTimeout> | undefined;
 
+  /** How many settings were sent and have no answer. */
+  #unsaved = 0;
+
   /** The closing that goes on, also with its sheet closed. */
   #closings: Closings | null = null;
 
@@ -129,6 +132,22 @@ export class Deeds {
     this.#look = look;
     page.onDraw = () => this.#watch();
     page.onBoard = () => this.#settle();
+  }
+
+  /**
+   * Whether something that was asked for has no answer yet.
+   * @returns True if so.
+   */
+  isGoing(): boolean {
+    const { busy, isRefreshing } = this.#page;
+
+    return (
+      busy.size > 0 ||
+      isRefreshing ||
+      this.#closings !== null ||
+      this.#saving !== undefined ||
+      this.#unsaved > 0
+    );
   }
 
   /** Reads everything again. */
@@ -286,7 +305,10 @@ export class Deeds {
     page.draw();
     page.tell(texts.settings.chosen(slots));
     clearTimeout(this.#saving);
-    this.#saving = setTimeout(() => void this.save({ slots }), SAVE_MS);
+    this.#saving = setTimeout(() => {
+      this.#saving = undefined;
+      void this.save({ slots });
+    }, SAVE_MS);
   }
 
   /**
@@ -297,7 +319,9 @@ export class Deeds {
     change: Partial<Pick<PageState["settings"], "slots" | "terminal">>,
   ): Promise<void> {
     const page = this.#page;
+    this.#unsaved += 1;
     const { ok, text } = outcomeOf(await write("/api/config", change));
+    this.#unsaved -= 1;
     if (page.board === null) return;
     if (ok) {
       const { settings, slots } = page.board;
