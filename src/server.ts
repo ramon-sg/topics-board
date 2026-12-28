@@ -50,6 +50,8 @@ export interface PanelOptions {
   tools?: Pick<ActionTools, "open" | "close" | "closePreview">;
   readerTimes?: ReaderTimes;
   eventTimes?: EventTimes;
+  /** How long an action is waited for when the panel ends. */
+  stopMs?: number;
   log?: (line: string) => void;
 }
 
@@ -213,11 +215,15 @@ class Router {
     await Promise.race([
       this.#actions.stop(),
       new Promise((resolve) => {
-        timer = setTimeout(resolve, STOP_MS);
+        timer = setTimeout(resolve, this.#options.stopMs ?? STOP_MS);
       }),
     ]);
 
     clearTimeout(timer);
+    for (const what of this.#actions.running()) {
+      this.#log(`${what}: still running, the panel ends without it`);
+    }
+
     // NOTE: so the answers of those actions are written before their connections end.
     await new Promise((resolve) => {
       setImmediate(resolve);
@@ -481,7 +487,7 @@ async function listen(server: Server, port: number): Promise<number> {
  * @param options - Where things are and on which port.
  * @returns It, listening.
  * @throws Error if it cannot listen, with the code of the system.
- * @example const panel = await startPanel({ env: process.env, port: 4780, version })
+ * @example const panel = await startPanel({ env: process.env, port: 4790, version })
  */
 export async function startPanel(options: PanelOptions): Promise<Panel> {
   const router = new Router(options);

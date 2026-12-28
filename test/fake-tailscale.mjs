@@ -30,6 +30,9 @@ else if ((match = /^serve --bg --http (\\d+) (\\d+)$/.exec(what))) {
     save();
   }
 } else if ((match = /^serve --http=(\\d+) off$/.exec(what))) {
+  if (data.keeps) fail("busy");
+  // NOTE: as the real one: only the name of now, and the port with it.
+  if (!serve.Web?.[host + ":" + match[1]]) fail("error: handler does not exist");
   delete serve.TCP[match[1]];
   delete serve.Web[host + ":" + match[1]];
   save();

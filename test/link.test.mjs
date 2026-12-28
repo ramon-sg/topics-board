@@ -100,6 +100,28 @@ test("with the panel open nothing is said of it", async (context) => {
   assert.doesNotMatch(s.said(), /no está abierto/);
 });
 
+test("a port of another program is not published", async (context) => {
+  const server = createServer((_request, response) => response.end("hola"));
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  context.after(() => server.close());
+  const { port } = server.address();
+  const s = setup(context, { port });
+
+  assert.equal(await s.run(), 1);
+  assert.match(s.said(), new RegExp(`${port}.*otro programa`));
+  assert.deepEqual([s.changes(), s.settings()], [[], { port }]);
+});
+
+test("a Mac that was renamed is told its old name and how to remove it", async (context) => {
+  const s = setup(context);
+  s.set({ serve: web(PORT, to(PORT), undefined, "old.tail1.ts.net") });
+  for (const isOff of [true, false, true]) {
+    await s.run(isOff);
+    assert.match(s.said(), /old\.tail1\.ts\.net/);
+    assert.match(s.said(), new RegExp(`tailscale serve --http=${PORT} off`));
+  }
+});
+
 test("link --off undoes both and leaves the rest", async (context) => {
   const s = setup(context);
   await s.run();

@@ -134,6 +134,8 @@ Opciones:
     noRepo: "No se encuentra el repo de ese tema en este equipo.",
   },
   server: {
+    runtimeGone: (file: string): string =>
+      `Ya no está ${file}, con lo que corre el panel; quizás lo quitó una actualización. El panel se cierra para abrirse con el nuevo. Si no vuelve solo, ábrelo otra vez.`,
     listening: (url: string): string => `Panel en ${url}`,
     portBusy: (port: number): string =>
       `El puerto ${port} está ocupado. Si el panel ya está abierto, úsalo en http://127.0.0.1:${port}. Si es otro programa, ciérralo o cambia «port» en board.json.`,
@@ -181,6 +183,12 @@ Opciones:
     unknownUse: "algo que el panel no reconoce",
     notAllowed: (url: string): string =>
       `Tu red de Tailscale todavía no permite publicar. Actívalo en ${url} y vuelve a intentar.`,
+    unreadable:
+      "Tailscale respondió algo que el panel no entiende, así que no se cambió nada. Actualiza topics-board y mira tailscale serve status.",
+    notPanel: (port: number): string =>
+      `En el puerto ${port} responde otro programa, no el panel, así que no se publicó. Ciérralo o cambia «port» en board.json.`,
+    oldName: (name: string, port: number): string =>
+      `En Tailscale queda el nombre anterior de este equipo, ${name}, en el puerto ${port}. Ya no lleva al panel. Para borrarlo, vuelve a poner ese nombre en Tailscale, corre tailscale serve --http=${port} off, pon el nombre de ahora y corre topics-board link. No uses reset, que quita también lo demás que publicas.`,
     failed: (reason: string): string =>
       `Tailscale no pudo hacerlo${reason && `: ${reason}`}.`,
     notKept: (port: number): string =>
@@ -199,6 +207,8 @@ Opciones:
         `El panel ya no se publica en el puerto ${port}. Lo demás que publicas sigue igual.`,
       none: (): string =>
         "El panel no estaba publicado. Queda desactivado en board.json.",
+      renamed: (port: number): string =>
+        `Queda desactivado en board.json. En el puerto ${port} solo está el nombre anterior de este equipo, que no se tocó.`,
       other: (port: number): string =>
         `Queda desactivado en board.json. En el puerto ${port} Tailscale publica otra cosa, que no se tocó.`,
     },
@@ -214,11 +224,32 @@ Opciones:
     incomplete: (file: string): string =>
       `El paquete de topics-board está incompleto: falta ${file}. Instálalo de nuevo.`,
     notOurs: (file: string): string =>
-      `Ya hay un servicio con el nombre del panel y no lo puso topics-board: ${file}. No se tocó. Quítalo a mano y vuelve a intentar.`,
+      `Ya hay algo con el nombre del panel y no lo puso topics-board: ${file}. No se tocó. Quítalo a mano y vuelve a intentar.`,
     portBusy: (port: number): string =>
       `El puerto ${port} está ocupado, y el panel lo necesita. Si lo tienes abierto en una terminal, ciérralo. Si es otro programa, ciérralo o cambia «port» en board.json. Luego corre topics-board service install.`,
+    busy: (lock: string): string =>
+      `Otro topics-board service está corriendo. Espera a que termine; si no hay ninguno, borra la carpeta ${lock}.`,
+    disk: (path: string, reason: string): string =>
+      `No se pudo trabajar en ${path}: ${reason}.`,
+    noPermission: "no hay permiso para escribir ahí",
+    noSpace: "no queda espacio en el disco",
+    noReason: "macOS no lo permitió",
+    stopping: (minutes: number): string =>
+      `Cerrando el panel que corre. Si está cerrando un tema, espera a que termine: hasta ${minutes} minutos.`,
+    waiting: (seconds: number): string =>
+      `Esperando a que el panel responda: hasta ${seconds} segundos.`,
+    restoring: "No funcionó. Volviendo a lo que había.",
+    edited: (file: string): string =>
+      `${file} tenía cambios hechos a mano, y se reemplazó entero.`,
+    restored: (version: string): string =>
+      `Se deshizo la instalación, y corre otra vez la versión ${version}.`,
+    notRestored: (log: string): string =>
+      `Se intentó volver a la versión anterior, pero el panel no responde. Ahora no corre ninguna. Mira ${log} y corre otra vez topics-board service install.`,
+    nothingLeft: "El arranque automático no quedó instalado.",
+    asBefore:
+      "Se deshizo la instalación. El servicio que había sigue instalado y detenido, como antes.",
     notStarted: (log: string, said: string): string =>
-      `El servicio quedó instalado, pero el panel no responde.
+      `El panel nuevo no responde.
 ${
   said === ""
     ? "No escribió nada"

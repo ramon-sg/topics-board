@@ -1,10 +1,10 @@
 /** @file `topics-board link`: the address of the panel for the phone. */
-import { ConfigError, updateConfig } from "./config.js";
-import { healthOf } from "./health.js";
+import { ConfigError, readConfig, updateConfig } from "./config.js";
+import { healthOf, isTaken } from "./health.js";
 import { messages } from "./messages.js";
 import type { Output } from "./output.js";
 import { programsOf, type Programs } from "./programs.js";
-import { LinkError, publish, unpublish } from "./publish.js";
+import { LinkError, oldNames, publish, unpublish } from "./publish.js";
 import { qrOf } from "./qr.js";
 
 /** What the command uses. */
@@ -22,12 +22,44 @@ const texts = messages.link;
  */
 async function turnOn(command: LinkCommand): Promise<void> {
   const { env, say, canDraw, programs = programsOf(env) } = command;
-  const { port } = await updateConfig(env, { tailscale: true });
-  const address = await publish(port, programs);
+  const { port } = readConfig(env);
+  const isRunning = (await healthOf(port)) !== null;
+  if (!isRunning && (await isTaken(port))) {
+    throw new LinkError(texts.notPanel(port));
+  }
+
+  await updateConfig(env, { tailscale: true });
+  let address: string;
+  try {
+    address = await publish(port, programs);
+  } catch (error) {
+    if (!(error instanceof LinkError)) throw error;
+    // NOTE: the setting stays on, so the panel tries again.
+    throw new LinkError(`${error.message}\n${texts.later}`);
+  }
+
   say(texts.done(address));
   if (canDraw) say(`\n${qrOf(address)}\n`);
   say(texts.howTo);
-  if ((await healthOf(port)) === null) say(texts.notRunning);
+  if (!isRunning) say(texts.notRunning);
+  await tellOldNames(port, programs, say);
+}
+
+/**
+ * Tells of the older names of this computer that are left in Tailscale.
+ * @param port - Where the panel listens.
+ * @param programs - How to find tailscale.
+ * @param say - Writes a line for the user.
+ * @throws LinkError, for the user.
+ */
+async function tellOldNames(
+  port: number,
+  programs: Programs,
+  say: Output["say"],
+): Promise<void> {
+  for (const name of await oldNames(port, programs)) {
+    say(texts.oldName(name, port));
+  }
 }
 
 /**
@@ -40,6 +72,7 @@ async function turnOff(command: LinkCommand): Promise<void> {
   // NOTE: first the setting, or the panel would publish it again.
   const { port } = await updateConfig(env, { tailscale: false });
   say(texts.off[await unpublish(port, programs)](port));
+  await tellOldNames(port, programs, say);
 }
 
 /**
@@ -64,8 +97,6 @@ export async function link(
     }
 
     command.warn(error.message);
-    // NOTE: the setting stays on, so the panel tries again.
-    if (error instanceof LinkError && !isOff) command.warn(texts.later);
 
     return 1;
   }

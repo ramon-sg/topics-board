@@ -13,6 +13,8 @@ export interface Loaded {
   /** The file it was loaded from; null if launchd does not say. */
   plist: string | null;
   isRunning: boolean;
+  /** Its process; null if it does not run. */
+  pid: number | null;
   /** How it ended the last time, as launchd says it; null if it never did. */
   lastExit: string | null;
 }
@@ -53,11 +55,13 @@ export class Launchctl {
       new RegExp(String.raw`^\t${name} = (.+)$`, "mu").exec(ran.stdout)?.[1] ??
       null;
 
+    const pid = Number(value("pid") ?? 0);
     const lastExit = value("last exit code");
 
     return {
       plist: value("path"),
       isRunning: value("state") === "running",
+      pid: pid > 0 ? pid : null,
       lastExit: lastExit === "(never exited)" ? null : lastExit,
     };
   }

@@ -41,7 +41,7 @@ const RESET = "\u001B[0m";
  * it is wide.
  * @param text - What it says.
  * @returns The lines, with their colors.
- * @example process.stdout.write(qrOf("http://mac.tail1.ts.net:4780"))
+ * @example process.stdout.write(qrOf("http://mac.tail1.ts.net:4790"))
  */
 export function qrOf(text: string): string {
   const { data } = encode(text, { border: QUIET });

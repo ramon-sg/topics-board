@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -10,6 +11,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -17,7 +19,13 @@ import {
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chooseRuntime, pathOf, plistOf } from "../dist/launch-agent.js";
+import {
+  chooseRuntime,
+  pathOf,
+  plistOf,
+  runtimesOf,
+} from "../dist/launch-agent.js";
+import { Installed } from "../dist/installed.js";
 import { STOP_MS } from "../dist/server.js";
 import { service } from "../dist/service.js";
 import { mac } from "./fake-mac.mjs";
@@ -142,6 +150,12 @@ test("the runtime is the first that works with a bare environment", async (conte
   assert.equal(await chooseRuntime(bad, home), null);
 });
 
+test("a path that survives an upgrade goes before that of a version", () => {
+  const all = runtimesOf("/Users/ana");
+  assert.equal(all.at(-1), process.execPath);
+  assert.ok(all.indexOf("/opt/homebrew/bin/node") < all.length - 1);
+});
+
 async function setup(context, more = {}) {
   // NOTE: these run in order, and the folder of `mac` says what has to end.
   let end = () => {};
@@ -200,6 +214,12 @@ async function setup(context, more = {}) {
     port,
     board,
     release,
+    source,
+    breakIt: () =>
+      writeFileSync(
+        join(source, "bundle", "cli.js"),
+        'console.error("se rompió"); process.exit(1);',
+      ),
     run,
     support,
     plist: join(
@@ -321,20 +341,209 @@ test("a port used by another program is told before installing", async (context)
   assert.deepEqual([s.l.changes(), existsSync(s.plist)], [[], false]);
 });
 
-test("one that does not start says what its log says", async (context) => {
+const QUICK = { healthMs: 3000, stopMs: 5000, pollMs: 50 };
+
+test("a first install that does not start says why and leaves nothing", async (context) => {
   const s = await setup(context);
   mkdirSync(dirname(s.log), { recursive: true });
   writeFileSync(s.log, "from before\n");
-  writeFileSync(
-    join(s.tmp, "npx-cache", "topics-board", "bundle", "cli.js"),
-    'console.error("se rompió"); process.exit(1);',
-  );
+  s.breakIt();
 
-  const times = { healthMs: 1500, stopMs: 5000, pollMs: 50 };
-  assert.equal(await s.run("install", { times }), 1);
+  assert.equal(await s.run("install", { times: QUICK }), 1);
   assert.match(s.said(), /se rompió/);
   assert.doesNotMatch(s.said(), /from before/);
   assert.ok(s.said().includes(s.log));
+  assert.match(s.said(), /no quedó instalado/);
+  assert.equal(s.l.loaded(), null);
+  assert.deepEqual(
+    [existsSync(s.plist), existsSync(s.support)],
+    [false, false],
+  );
+  assert.notEqual(s.settings().startAtLogin, true);
+});
+
+for (const version of ["1.1.0", "1.0.0"]) {
+  test(`a ${version} that crashes gives back the 1.0.0 that ran`, async (context) => {
+    const s = await setup(context);
+    assert.equal(await s.run("install"), 0, s.said());
+    const plist = readFileSync(s.plist, "utf8");
+    s.release(version);
+    s.breakIt();
+
+    assert.equal(await s.run("install", { times: QUICK }), 1);
+    assert.match(s.said(), /se rompió/);
+    assert.match(s.said(), /corre otra vez la versión 1\.0\.0/);
+    assert.deepEqual(await s.health(), { ok: true, version: "1.0.0" });
+    assert.equal(readFileSync(s.plist, "utf8"), plist);
+    assert.deepEqual(readdirSync(s.support).sort(), ["1.0.0", "current"]);
+    assert.equal(s.settings().startAtLogin, true);
+  });
+}
+
+test("with board.json locked the panel that runs is not touched", async (context) => {
+  const s = await setup(context);
+  await s.run("install");
+  const { pid } = s.l.loaded();
+  mkdirSync(`${s.board}.lock`);
+  writeFileSync(join(`${s.board}.lock`, "pid"), String(process.pid));
+  s.release("1.1.0");
+
+  assert.equal(await s.run("install"), 1);
+  assert.match(s.said(), /Otro proceso/);
+  assert.deepEqual([s.l.loaded().pid, s.l.changes()], [pid, ["bootstrap"]]);
+  assert.deepEqual(await s.health(), { ok: true, version: "1.0.0" });
+  assert.deepEqual(readdirSync(s.support).sort(), ["1.0.0", "current"]);
+});
+
+const occupy = async (context, port) => {
+  const server = createServer();
+  await new Promise((done) => server.listen(port, "127.0.0.1", done));
+  context.after(() => server.close());
+  return server.address().port;
+};
+
+test("a port changed to a busy one leaves the old panel running", async (context) => {
+  const s = await setup(context);
+  await s.run("install");
+  const busy = await occupy(context, 0);
+  writeFileSync(s.board, JSON.stringify({ port: busy }));
+
+  assert.equal(await s.run("install"), 1);
+  assert.match(s.said(), new RegExp(`${busy} está ocupado`));
+  assert.deepEqual(s.l.changes(), ["bootstrap"]);
+  assert.deepEqual(await s.health(), { ok: true, version: "1.0.0" });
+});
+
+test("a service that is stopped does not hide a port held by a terminal", async (context) => {
+  const s = await setup(context);
+  await s.run("install");
+  process.kill(s.l.loaded().pid, "SIGKILL");
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  await occupy(context, s.port);
+
+  assert.equal(await s.run("install"), 1);
+  assert.match(s.said(), new RegExp(`${s.port} está ocupado`));
+  assert.deepEqual(s.l.changes(), ["bootstrap"]);
+});
+
+test("of two installs at once, one goes on and the other says so", async (context) => {
+  const s = await setup(context);
+  const said = [[], []];
+  const codes = await Promise.all(
+    said.map((lines) => {
+      const add = (line) => lines.push(line);
+      return s.run("install", { say: add, warn: add });
+    }),
+  );
+
+  assert.deepEqual([...codes].sort(), [0, 1]);
+  assert.match(said[codes.indexOf(1)].join("\n"), /Otro topics-board service/);
+  assert.deepEqual(await s.health(), { ok: true, version: "1.0.0" });
+  assert.deepEqual(s.l.changes(), ["bootstrap"]);
+  assert.deepEqual(
+    readdirSync(dirname(s.support)).filter((name) => /lock/.test(name)),
+    [],
+  );
+});
+
+test("what another run is copying stays, and what a dead one left goes", async (context) => {
+  const s = await setup(context);
+  const alive = `.topics-board-${process.ppid}-abc`;
+  const dead = ".topics-board-99999999-abc";
+  for (const name of [alive, dead]) {
+    mkdirSync(join(s.support, name), { recursive: true });
+  }
+  assert.equal(await s.run("install"), 0, s.said());
+  assert.deepEqual(
+    readdirSync(s.support).sort(),
+    [alive, "1.0.0", "current"].sort(),
+  );
+});
+
+test("a version that cannot take its place gives it back to the one there was", async (context) => {
+  const s = await setup(context);
+  const installed = new Installed(s.support);
+  installed.place(installed.stage(s.source)).keep();
+  const copy = installed.stage(s.source);
+  rmSync(copy.folder, { recursive: true });
+
+  assert.throws(() => installed.place(copy));
+  assert.equal(installed.version(), "1.0.0");
+  assert.ok(existsSync(installed.cli()));
+});
+
+test("a folder that cannot be written is told without the words of the system", async (context) => {
+  if (process.getuid() === 0) return;
+  const s = await setup(context);
+  const library = dirname(s.support);
+  mkdirSync(library, { recursive: true });
+  chmodSync(library, 0o500);
+
+  const code = await s.run("install");
+  chmodSync(library, 0o700);
+  assert.equal(code, 1);
+  assert.match(s.said(), /permiso/);
+  assert.doesNotMatch(s.said(), /EACCES|EPERM/);
+});
+
+for (const [name, put] of [
+  ["a folder", (path) => mkdirSync(path)],
+  ["a link to another place", (path) => symlinkSync("/usr", path)],
+  [
+    "a link to a version that is not of the panel",
+    (path) => {
+      mkdirSync(join(dirname(path), "3.0.0"));
+      symlinkSync("3.0.0", path);
+    },
+  ],
+]) {
+  test(`a current that is ${name} is not touched`, async (context) => {
+    const s = await setup(context);
+    await s.run("install");
+    const current = join(s.support, "current");
+    rmSync(current);
+    put(current);
+
+    assert.equal(await s.run("install"), 1);
+    assert.ok(s.said().includes(current), s.said());
+    assert.deepEqual(s.l.changes(), ["bootstrap"]);
+
+    assert.equal(await s.run("remove"), 0, s.said());
+    assert.ok(readdirSync(s.support).includes("current"));
+    assert.ok(!existsSync(join(s.support, "1.0.0")));
+    assert.ok(!existsSync(s.plist));
+  });
+}
+
+test("a support folder that is a link stays, and the rest is removed", async (context) => {
+  const s = await setup(context);
+  const real = join(s.tmp, "elsewhere");
+  mkdirSync(real);
+  mkdirSync(dirname(s.support), { recursive: true });
+  symlinkSync(real, s.support);
+  assert.equal(await s.run("install"), 0, s.said());
+
+  assert.equal(await s.run("remove"), 0, s.said());
+  assert.deepEqual([readlinkSync(s.support), readdirSync(real)], [real, []]);
+  assert.deepEqual(
+    [existsSync(s.plist), s.settings().startAtLogin],
+    [false, false],
+  );
+});
+
+test("a plist edited by hand is replaced with a warning, and only that one", async (context) => {
+  const s = await setup(context);
+  await s.run("install");
+  await s.run("install");
+  assert.doesNotMatch(s.said(), /a mano/);
+  assert.match(s.said(), /Cerrando el panel/);
+  assert.match(s.said(), /Esperando/);
+
+  const text = readFileSync(s.plist, "utf8");
+  writeFileSync(s.plist, text.replace("<integer>30<", "<integer>31<"));
+  assert.equal(await s.run("install"), 0);
+  assert.match(s.said(), /a mano/);
+  assert.equal(readFileSync(s.plist, "utf8"), text);
 });
 
 test("without a runtime that works nothing is installed", async (context) => {

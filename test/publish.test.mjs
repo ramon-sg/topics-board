@@ -2,7 +2,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
-import { linkNow, LinkError, publish, unpublish } from "../dist/publish.js";
+import {
+  linkNow,
+  LinkError,
+  oldNames,
+  publish,
+  unpublish,
+} from "../dist/publish.js";
 import { LinkKeeper } from "../dist/link-keeper.js";
 import { config, mac } from "./fake-mac.mjs";
 import { until } from "./panel.mjs";
@@ -94,8 +100,59 @@ test("a Mac that was renamed is published again with its new name", async (conte
   t.set({ serve: web(PORT, to(PORT), undefined, "old.tail1.ts.net") });
 
   assert.equal(await linkNow(PORT, t.programs), null);
+  assert.equal(await unpublish(PORT, t.programs), "renamed");
+  assert.deepEqual(t.changes(), []);
+  assert.equal(await publish(PORT, t.programs), LINK);
+  assert.deepEqual(await oldNames(PORT, t.programs), ["old.tail1.ts.net"]);
+
+  // NOTE: what is left of the old name does not serve anything, so it is a free port.
+  assert.equal(await unpublish(PORT, t.programs), "removed");
+  assert.deepEqual(await oldNames(PORT, t.programs), ["old.tail1.ts.net"]);
+  assert.equal(await unpublish(PORT, t.programs), "none");
   assert.equal(await publish(PORT, t.programs), LINK);
 });
+
+for (const [name, serve] of [
+  ["a TCP that is a list", { TCP: [] }],
+  ["a port of TCP that is a text", { TCP: { [PORT]: "x" } }],
+  ["another port that is a text", { TCP: { 443: "x" } }],
+  ["an HTTP that is a text", { TCP: { [PORT]: { HTTP: "yes" } } }],
+  ["a Web that is a text", { Web: "x" }],
+  ["a site that is a list", { Web: { [`${HOST}:${PORT}`]: [] } }],
+  ["Handlers that are a text", { Web: { [`${HOST}:443`]: { Handlers: "x" } } }],
+  [
+    "a handler that is a text",
+    { Web: { [`${HOST}:${PORT}`]: { Handlers: { "/": "x" } } } },
+  ],
+  ["a Foreground that is a list", { Foreground: [1] }],
+  ["a terminal that is a text", { Foreground: { abc: "x" } }],
+  ["a terminal with a wrong TCP", { Foreground: { abc: { TCP: 1 } } }],
+  ["an AllowFunnel that is a text", { AllowFunnel: "x" }],
+  ["a funnel that is a text", { AllowFunnel: { [`${HOST}:443`]: "yes" } }],
+  ["no known key", { Ports: {} }],
+  ["a list", []],
+]) {
+  test(`a status with ${name} is not a free port`, async (context) => {
+    const t = tailscale(mac(context));
+    t.set({ serve });
+    for (const act of [publish, unpublish, linkNow]) {
+      await assert.rejects(act(PORT, t.programs), (error) => {
+        assert.ok(error instanceof LinkError, String(error));
+        return true;
+      });
+    }
+    assert.deepEqual([t.changes(), t.serve()], [[], serve]);
+  });
+}
+
+for (const serve of [{}, null, { TCP: null, Web: null }, { Services: {} }]) {
+  test(`${JSON.stringify(serve)} is a free port`, async (context) => {
+    const t = tailscale(mac(context));
+    t.set({ serve });
+    assert.equal(await linkNow(PORT, t.programs), null);
+    assert.equal(await unpublish(PORT, t.programs), "none");
+  });
+}
 
 for (const [name, state, says] of [
   ["does not answer", { down: true }, /no responde/],
@@ -203,6 +260,27 @@ test("Tailscale is not asked before it is time", async (context) => {
 
   await sleep(400);
   assert.deepEqual([good.calls().length, bad.calls().length], [4, 1]);
+});
+
+test("one published while it was turned off is taken away, however many tries", async (context) => {
+  const k = keeper(context);
+  // NOTE: the settings change just after they were looked at.
+  let looks = 0;
+  Object.defineProperty(k.known, "config", {
+    get: () => config({ tailscale: (looks += 1) === 1, port: PORT }),
+  });
+  k.set({ keeps: true });
+  k.kept.start(PORT);
+  const offs = () => k.changes().filter((call) => call.endsWith("off")).length;
+  await until(() => offs() >= 2);
+  assert.ok(k.serve().TCP[PORT]);
+  assert.equal(k.kept.current(), null);
+
+  k.set({ keeps: false });
+  await until(() => k.serve().TCP[PORT] === undefined);
+  const before = offs();
+  await sleep(300);
+  assert.equal(offs(), before);
 });
 
 test("ending leaves it published", async (context) => {

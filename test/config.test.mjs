@@ -30,7 +30,7 @@ const CONFIG = new URL("../dist/config.js", import.meta.url).href;
 
 const DEFAULTS = {
   slots: 10,
-  port: 4780,
+  port: 4790,
   terminal: "auto",
   tailscale: false,
   startAtLogin: false,
@@ -153,7 +153,7 @@ describe("readConfig", () => {
     ["slots", null],
     ["port", 1023],
     ["port", 65536],
-    ["port", "4780"],
+    ["port", "4790"],
     ["terminal", "iterm"],
     ["tailscale", "true"],
     ["startAtLogin", 1],

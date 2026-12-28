@@ -298,6 +298,24 @@ test("stopping waits for the action that goes on", async (context) => {
   assert.equal((await closing).json.ok, true);
 });
 
+test("a close that outlasts the end of the panel is told in the log", async (context) => {
+  let end;
+  const p = await panel(context, {
+    topics: [topic("list", "done")],
+    stopMs: 50,
+    tools: { close: async () => new Promise((resolve) => (end = resolve)) },
+  });
+  const closing = p.post(`${TOPIC}/close`).catch(() => null);
+  await until(() => end !== undefined);
+  await p.stop();
+  assert.ok(
+    p.log.some((line) => /close list/.test(line) && /still/.test(line)),
+    p.log.join(),
+  );
+  end(null);
+  await closing;
+});
+
 test("when the panel ends, a close that waits its turn is not started", async (context) => {
   const ends = [];
   const p = await panel(context, {

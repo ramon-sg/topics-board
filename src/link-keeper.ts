@@ -55,6 +55,9 @@ export class LinkKeeper {
 
   #lastProblem = "";
 
+  /** Whether it was published while it was being turned off, and has to be taken away. */
+  #isLeft = false;
+
   constructor(tools: LinkTools, times: LinkTimes = TIMES) {
     this.#tools = tools;
     this.#times = times;
@@ -63,7 +66,7 @@ export class LinkKeeper {
   /**
    * Where the panel is published.
    * @returns Its address; null if it is not, or is not known to be.
-   * @example keeper.current() // "http://mac.tail1.ts.net:4780"
+   * @example keeper.current() // "http://mac.tail1.ts.net:4790"
    */
   current(): string | null {
     return this.#link;
@@ -90,12 +93,14 @@ export class LinkKeeper {
    */
   async #round(port: number): Promise<void> {
     const isOn = this.#isOn(port);
-    if (isOn === false) {
-      this.#failures = 0;
-      this.#nextAt = 0;
+    const isTime = Date.now() >= this.#nextAt;
+    if (isOn === true) {
+      this.#isLeft = false;
+      if (isTime) await this.#try(async () => this.#publish(port));
+    } else if (isOn === false) {
       this.#show(null);
-    } else if (isOn === true && Date.now() >= this.#nextAt) {
-      await this.#publish(port);
+      if (!this.#isLeft) this.#rest(0);
+      else if (isTime) await this.#try(async () => this.#takeAway(port));
     }
 
     if (this.#isStopped) return;
@@ -122,22 +127,51 @@ export class LinkKeeper {
    * @param port - The one of the panel.
    */
   async #publish(port: number): Promise<void> {
-    const { programs, log } = this.#tools;
-    const { firstMs, mostMs, renewMs } = this.#times;
+    const link = await publish(port, this.#tools.programs);
+    // NOTE: `link --off` may have looked just before it was published, and found nothing.
+    this.#isLeft = this.#isOn(port) === false;
+    if (this.#isLeft) {
+      await this.#takeAway(port);
+    } else {
+      this.#rest(this.#times.renewMs);
+      this.#show(link);
+    }
+  }
+
+  /**
+   * Takes away what was published too late.
+   * @param port - The one of the panel.
+   */
+  async #takeAway(port: number): Promise<void> {
+    await unpublish(port, this.#tools.programs);
+    this.#isLeft = false;
+    this.#rest(0);
+  }
+
+  /**
+   * Leaves Tailscale alone after something went well.
+   * @param ms - How long.
+   */
+  #rest(ms: number): void {
+    this.#failures = 0;
+    this.#lastProblem = "";
+    this.#nextAt = ms === 0 ? 0 : Date.now() + ms;
+  }
+
+  /**
+   * Does something with Tailscale. If it fails, it is told and left for later.
+   * @param act - What.
+   */
+  async #try(act: () => Promise<void>): Promise<void> {
+    const { firstMs, mostMs } = this.#times;
     try {
-      const link = await publish(port, programs);
-      this.#failures = 0;
-      this.#nextAt = Date.now() + renewMs;
-      this.#lastProblem = "";
-      // NOTE: `link --off` may have looked just before it was published, and found nothing.
-      if (this.#isOn(port) === false) await unpublish(port, programs);
-      else this.#show(link);
+      await act();
     } catch (error) {
       this.#nextAt =
         Date.now() + Math.min(firstMs * 2 ** this.#failures, mostMs);
       this.#failures += 1;
       const problem = error instanceof Error ? error.message : String(error);
-      if (problem !== this.#lastProblem) log(`link: ${problem}`);
+      if (problem !== this.#lastProblem) this.#tools.log(`link: ${problem}`);
       this.#lastProblem = problem;
       this.#show(null);
     }

@@ -4,7 +4,9 @@
  */
 import { randomUUID } from "node:crypto";
 import {
+  accessSync,
   chmodSync,
+  constants,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -16,16 +18,9 @@ import {
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import {
-  boardFile,
-  ConfigError,
-  homeOf,
-  readConfig,
-  updateConfig,
-} from "./config.js";
-import { PackageError } from "./files.js";
-import { healthOf, isTaken } from "./health.js";
-import { Installed } from "./installed.js";
+import { boardFile, homeOf, readConfig, updateConfig } from "./config.js";
+import { healthOf, isHeldBy, isTaken } from "./health.js";
+import { Installed, versionIn, type Copy, type Placed } from "./installed.js";
 import {
   chooseRuntime,
   escapeXml,
@@ -39,11 +34,13 @@ import {
   runtimesOf,
 } from "./launch-agent.js";
 import { Launchctl, ServiceError, type Loaded } from "./launchctl.js";
+import { tryLock } from "./lock.js";
 import { messages } from "./messages.js";
 import type { Output } from "./output.js";
 import { programsOf, type Programs } from "./programs.js";
 import { LinkError, linkNow } from "./publish.js";
 import { run } from "./run.js";
+import { textOf } from "./service-error.js";
 
 /** What can be done with the service. */
 export type ServiceAction = "install" | "remove" | "status";
@@ -75,8 +72,10 @@ export interface ServiceCommand extends Output {
 
 const SECOND_MS = 1000;
 
+const MINUTE_MS = 60_000;
+
 const TIMES: ServiceTimes = {
-  healthMs: 30_000,
+  healthMs: 45_000,
   // NOTE: launchd ends it by force before this.
   stopMs: EXIT_SECONDS * SECOND_MS + SLACK_MS,
   pollMs: 250,
@@ -98,6 +97,21 @@ const GIVEN = ["USER", "LOGNAME", "TMPDIR"];
 
 const texts = messages.service;
 
+/** What there was before an installation. */
+interface Before {
+  loaded: Loaded | null;
+  plist: string | null;
+  version: string | null;
+  startAtLogin: boolean;
+}
+
+/** What is installed. */
+interface Next {
+  copy: Copy;
+  plist: string;
+  port: number;
+}
+
 /** The service of one user. */
 class Service {
   readonly #command: ServiceCommand;
@@ -109,6 +123,10 @@ class Service {
   readonly #plist: string;
 
   readonly #log: string;
+
+  readonly #root: string;
+
+  readonly #programs: Programs;
 
   readonly #installed: Installed;
 
@@ -122,45 +140,92 @@ class Service {
     const library = join(this.#home, "Library");
     this.#plist = join(library, "LaunchAgents", `${LABEL}.plist`);
     this.#log = join(library, "Logs", "topics-board", "topics-board.log");
-    this.#installed = new Installed(
-      join(library, "Application Support", "topics-board"),
-    );
-
-    this.#launchctl = new Launchctl(programsOf(env), uid);
+    this.#root = join(library, "Application Support", "topics-board");
+    this.#installed = new Installed(this.#root);
+    this.#programs = programsOf(env);
+    this.#launchctl = new Launchctl(this.#programs, uid);
   }
 
   /**
    * Installs this version, or puts it in the place of the one there is, and waits for it.
    * @returns The exit code.
-   * @throws Error for the user if it cannot, before anything changes if it can be known then.
+   * @throws Error for the user if it cannot. The one that ran is then running again.
    */
   async install(): Promise<number> {
+    return this.#alone(async () => this.#install());
+  }
+
+  /**
+   * Ends it and removes what `install` wrote. The log and the link stay.
+   * @returns The exit code.
+   * @throws Error for the user if it cannot.
+   */
+  async remove(): Promise<number> {
+    return this.#alone(async () => this.#remove());
+  }
+
+  /**
+   * Runs something while no other run installs nor removes.
+   * @param body - What.
+   * @returns What it gives.
+   * @throws ServiceError if there is another.
+   */
+  async #alone(body: () => Promise<number>): Promise<number> {
+    const folder = dirname(this.#root);
+    mkdirSync(folder, { recursive: true });
+    // NOTE: tryLock would take a folder that cannot be written for a lock that is held.
+    accessSync(folder, constants.W_OK);
+    const lock = `${this.#root}.lock`;
+    if (!tryLock(lock)) throw new ServiceError(texts.busy(lock));
+    try {
+      return await body();
+    } finally {
+      rmSync(lock, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * Installs. All that can be known to fail is checked before the one that runs is touched.
+   * @returns The exit code.
+   * @throws Error for the user if it cannot.
+   */
+  async #install(): Promise<number> {
     const { env, say, warn, source = OWN_PACKAGE } = this.#command;
     const loaded = await this.#own();
     const agentEnv = this.#envWith(pathIn(""));
-    const { port } = readConfig(agentEnv);
+    const { port, startAtLogin } = readConfig(agentEnv);
+    const stranger = this.#installed.stranger(versionIn(source) ?? "");
+    if (stranger !== null) throw new ServiceError(texts.notOurs(stranger));
     const { runtimes = runtimesOf(this.#home) } = this.#command;
     const runtime = await chooseRuntime(runtimes, this.#home);
     if (runtime === null) throw new ServiceError(texts.noRuntime);
-    if (loaded === null) await this.#assertFree(port);
+    await this.#assertFree(port, loaded);
 
     const { path, missing, versioned } = pathOf(env);
-    const version = this.#installed.add(source);
-    await this.#unload(loaded);
-    await this.#assertFree(port);
-    this.#installed.use(version);
     const cli = this.#installed.cli();
-    this.#write(plistOf({ runtime, cli, log: this.#log, path }));
-    await updateConfig(agentEnv, { startAtLogin: true });
+    const plist = plistOf({ runtime, cli, log: this.#log, path });
+    const before: Before = {
+      loaded,
+      startAtLogin,
+      plist: this.#read(),
+      version: this.#installed.version(),
+    };
 
-    const from = this.#logSize();
-    await this.#launchctl.load(this.#plist);
-    if (!(await this.#answers(port, version))) {
-      const said = this.#logSince(from);
-      throw new ServiceError(texts.notStarted(this.#log, said));
+    const written = this.#installed.written();
+    const isEdited =
+      before.plist !== null && written !== null && before.plist !== written;
+
+    const copy = this.#installed.stage(source, plist);
+    try {
+      await updateConfig(agentEnv, { startAtLogin: true });
+    } catch (error) {
+      this.#installed.discard(copy);
+      throw error;
     }
 
-    say(texts.installed(version, `http://127.0.0.1:${port}`));
+    await this.#replace({ copy, plist, port }, before);
+    say(texts.installed(copy.version, `http://127.0.0.1:${port}`));
+    if (isEdited) warn(texts.edited(this.#plist));
     if (isVersioned(runtime)) versioned.unshift(runtime);
     if (versioned.length > 0) warn(texts.versioned(versioned));
     if (missing.length > 0) warn(texts.missing(missing));
@@ -174,11 +239,89 @@ class Service {
   }
 
   /**
-   * Ends it and removes what `install` wrote. The log and the link stay.
+   * Ends the one that runs and starts the new one.
+   * @param next - The new one.
+   * @param before - What there was.
+   * @throws ServiceError if the new one does not answer, after going back to what there was.
+   */
+  async #replace(next: Next, before: Before): Promise<void> {
+    const { copy, plist, port } = next;
+    let placed: Placed | null = null;
+    let isLoaded = false;
+    try {
+      await this.#unload(before.loaded);
+      await this.#assertFree(port, null);
+      placed = this.#installed.place(copy);
+      this.#write(plist);
+      const from = this.#logSize();
+      isLoaded = true;
+      await this.#launchctl.load(this.#plist);
+      if (!(await this.#answers(port, copy.version))) {
+        const said = this.#logSince(from);
+        throw new ServiceError(texts.notStarted(this.#log, said));
+      }
+    } catch (error) {
+      this.#command.say(texts.restoring);
+      const end = await this.#restore(next, before, { placed, isLoaded });
+      const text = textOf(error);
+      if (text === null) throw error;
+      throw new ServiceError(`${text}\n${end}`);
+    }
+
+    try {
+      placed.keep();
+    } catch {
+      // NOTE: it works; what could not be removed is, the next time.
+    }
+  }
+
+  /**
+   * Goes back to what there was before an installation that failed.
+   * @param next - The new one.
+   * @param before - What there was.
+   * @param done - How far it got.
+   * @param done.placed - The new version, if it was put in use.
+   * @param done.isLoaded - Whether launchd may have the new one.
+   * @returns How it ended, for the user.
+   */
+  async #restore(
+    next: Next,
+    before: Before,
+    done: { placed: Placed | null; isLoaded: boolean },
+  ): Promise<string> {
+    const { loaded, plist, version, startAtLogin } = before;
+    try {
+      if (done.isLoaded) await this.#unload(await this.#launchctl.look());
+      if (done.placed === null) this.#installed.discard(next.copy);
+      else done.placed.undo();
+      if (plist === null) rmSync(this.#plist, { force: true });
+      else if (plist !== this.#read()) this.#write(plist);
+      if (!startAtLogin) {
+        await updateConfig(this.#envWith(pathIn("")), { startAtLogin });
+      }
+
+      if (loaded === null) {
+        return plist === null ? texts.nothingLeft : texts.asBefore;
+      }
+
+      if ((await this.#launchctl.look()) === null) {
+        await this.#launchctl.load(this.#plist);
+      }
+
+      return version !== null && (await this.#answers(next.port, version))
+        ? texts.restored(version)
+        : texts.notRestored(this.#log);
+    } catch {
+      return texts.notRestored(this.#log);
+    }
+  }
+
+  /**
+   * Removes what `install` wrote.
    * @returns The exit code.
    * @throws Error for the user if it cannot.
    */
-  async remove(): Promise<number> {
+  async #remove(): Promise<number> {
     const { say } = this.#command;
     const loaded = await this.#own();
     const wasThere =
@@ -291,16 +434,21 @@ class Service {
   async #unload(loaded: Loaded | null): Promise<void> {
     if (loaded === null) return;
     const { stopMs, pollMs } = this.#times;
+    this.#command.say(texts.stopping(Math.ceil(stopMs / MINUTE_MS)));
     await this.#launchctl.unload(stopMs, pollMs);
   }
 
   /**
    * Checks that nothing else listens where the panel will.
    * @param port - Where.
-   * @throws ServiceError if something does.
+   * @param loaded - The service, which may be who listens there now.
+   * @throws ServiceError if something else does.
    */
-  async #assertFree(port: number): Promise<void> {
-    if (await isTaken(port)) throw new ServiceError(texts.portBusy(port));
+  async #assertFree(port: number, loaded: Loaded | null): Promise<void> {
+    if (!(await isTaken(port))) return;
+    const pid = loaded?.pid ?? null;
+    if (pid !== null && (await isHeldBy(pid, port, this.#programs))) return;
+    throw new ServiceError(texts.portBusy(port));
   }
 
   /**
@@ -327,6 +475,7 @@ class Service {
    */
   async #answers(port: number, version: string): Promise<boolean> {
     const { healthMs, pollMs } = this.#times;
+    this.#command.say(texts.waiting(Math.ceil(healthMs / SECOND_MS)));
     const until = Date.now() + healthMs;
     /* oxlint-disable eslint/no-await-in-loop -- each look waits for the one before */
     while (Date.now() < until) {
@@ -420,13 +569,9 @@ export async function service(
   try {
     return await new Service(command)[action]();
   } catch (error) {
-    const isForUser =
-      error instanceof ServiceError ||
-      error instanceof ConfigError ||
-      error instanceof PackageError;
-
-    if (!isForUser) throw error;
-    warn(error.message);
+    const text = textOf(error);
+    if (text === null) throw error;
+    warn(text);
 
     return 1;
   }

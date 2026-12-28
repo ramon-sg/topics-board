@@ -32,7 +32,7 @@ export interface Processes {
 const LIMITS = { timeoutMs: 20_000, maxBytes: 32_000_000 };
 
 /** Where `lsof` is in a Mac: not in the `PATH` a program gets at login. */
-const LSOF = "/usr/sbin/lsof";
+export const LSOF = "/usr/sbin/lsof";
 
 /** A line of `ps`: the pid, the one of its parent, the user and the program. */
 const LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*)$/gmu;

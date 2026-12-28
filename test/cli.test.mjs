@@ -2,7 +2,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -128,7 +134,7 @@ for (const [cli, signal] of [
     const page = await (await fetch(url)).text();
     assert.match(page, /<title>Temas<\/title>/);
     const board = await (await fetch(`${url}/api/board`)).json();
-    assert.deepEqual([board.cards, board.settings.port], [[], 4780]);
+    assert.deepEqual([board.cards, board.settings.port], [[], 4790]);
 
     panel.child.kill(signal);
     assert.equal(await panel.end, 0);
@@ -172,6 +178,40 @@ test("with Tailscale down the panel works, and is published when it starts", asy
   child.kill("SIGTERM");
   assert.equal(await ended, 0);
   assert.ok(t.serve().TCP[port].HTTP);
+});
+
+test("when an upgrade removes its runtime the panel ends, to be started again", async (context) => {
+  const s = mac(context);
+  s.script("tailscale", "exit 1");
+  const runtime = join(s.tmp, "runtime");
+  writeFileSync(runtime, "");
+  const main = join(s.tmp, "main.mjs");
+  writeFileSync(
+    main,
+    `import { serve } from ${JSON.stringify(join(ROOT, "dist/serve.js"))};
+process.exit(await serve(process.env, 0, "9.9.9", {
+  file: ${JSON.stringify(runtime)},
+  checkMs: 50,
+}));`,
+  );
+  const child = spawn(process.execPath, [main], {
+    env: { HOME: join(s.tmp, "home"), PATH: `${s.bin}:/usr/bin:/bin` },
+  });
+  context.after(() => child.kill("SIGKILL"));
+  let out = "";
+  let err = "";
+  child.stdout.on("data", (chunk) => (out += chunk));
+  child.stderr.on("data", (chunk) => (err += chunk));
+  let code;
+  child.on("close", (ended) => (code = ended));
+  await until(() => out.includes("http://"), 10_000);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(code, undefined);
+
+  rmSync(runtime);
+  await until(() => code !== undefined, 10_000);
+  assert.equal(code, 1);
+  assert.ok(err.includes(runtime), err);
 });
 
 test("a busy port ends with 1, says what to do and no other is tried", async (context) => {

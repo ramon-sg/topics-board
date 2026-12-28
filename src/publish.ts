@@ -87,6 +87,17 @@ async function hostOf(programs: Programs): Promise<string> {
 }
 
 /**
+ * The name of this computer, also when it is not connected.
+ * @param status - What tailscale says.
+ * @returns It, in lower case; empty if it does not say.
+ */
+function nameIn(status: Record<string, unknown>): string {
+  const { DNSName: name } = part(status, "Self");
+
+  return typeof name === "string" ? name.toLowerCase().replace(/\.$/u, "") : "";
+}
+
+/**
  * The value of a key that has to be an object.
  * @param data - Where.
  * @param key - Which.
@@ -96,6 +107,61 @@ function part(data: unknown, key: string): Record<string, unknown> {
   const value = isObject(data) ? data[key] : undefined;
 
   return isObject(value) ? value : {};
+}
+
+/**
+ * Whether a value is a map whose entries are all as they should. One that is not there is.
+ * @param value - It.
+ * @param isEntry - Whether an entry is right.
+ * @returns True if so.
+ */
+function isMapOf(value: unknown, isEntry: (one: unknown) => boolean): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    (isObject(value) && Object.values(value).every((one) => isEntry(one)))
+  );
+}
+
+/**
+ * Whether what is said of a port has the form that is known.
+ * @param port - It.
+ * @returns True if so.
+ */
+function isTcp(port: unknown): boolean {
+  if (!isObject(port)) return false;
+  const { HTTP: http, HTTPS: https, TCPForward: to } = port;
+
+  return (
+    ["undefined", "boolean"].includes(typeof http) &&
+    ["undefined", "boolean"].includes(typeof https) &&
+    ["undefined", "string"].includes(typeof to)
+  );
+}
+
+/** What tailscale may say of what is published. */
+const KNOWN = ["TCP", "Web", "Services", "AllowFunnel", "Foreground"];
+
+/**
+ * Whether what is published has the form that is known. If not, a port that looks free may
+ * not be.
+ * @param serve - What tailscale says.
+ * @returns True if so.
+ */
+function isReadable(serve: unknown): boolean {
+  if (!isObject(serve)) return false;
+  const keys = Object.keys(serve);
+  if (keys.length > 0 && !keys.some((key) => KNOWN.includes(key))) return false;
+
+  return (
+    isMapOf(serve.TCP, isTcp) &&
+    isMapOf(
+      serve.Web,
+      (site) => isObject(site) && isMapOf(site.Handlers, isObject),
+    ) &&
+    isMapOf(serve.AllowFunnel, (value) => typeof value === "boolean") &&
+    isMapOf(serve.Foreground, isReadable)
+  );
 }
 
 /**
@@ -141,7 +207,7 @@ function strangerIn(
 function holderOf(
   serve: Record<string, unknown>,
   port: number,
-  host: string | null,
+  host: string,
 ): Holder {
   /**
    * Something that is not the panel.
@@ -166,8 +232,6 @@ function holderOf(
 
   const tcp = part(serve, "TCP")[port];
   const sites = ofPort(part(serve, "Web"), port);
-  if (tcp === undefined && sites.length === 0) return { kind: "free" };
-
   const { HTTP: http, HTTPS: https, TCPForward: to } = isObject(tcp) ? tcp : {};
   if (typeof to === "string") return other(to);
   if (https === true) return other("HTTPS");
@@ -180,34 +244,51 @@ function holderOf(
     if (stranger !== null) return other(stranger);
   }
 
+  // NOTE: a name without its port serves nothing: it is left of a Mac that was renamed.
+  if (tcp === undefined) return { kind: "free" };
   if (http !== true || paths.length === 0) return other(texts.unknownUse);
-  const isNamed = sites.some(
-    ([key, site]) =>
-      key.toLowerCase() === `${host}:${port}` &&
-      Object.keys(part(site, "Handlers")).length > 0,
-  );
 
-  return { kind: isNamed ? "panel" : "renamed" };
+  return { kind: namesIn(sites).includes(host) ? "panel" : "renamed" };
+}
+
+/**
+ * The names of this computer that lead somewhere in a port.
+ * @param sites - What is published in it.
+ * @returns Them, in lower case.
+ */
+function namesIn(sites: Array<[string, unknown]>): string[] {
+  return sites
+    .filter(([, site]) => Object.keys(part(site, "Handlers")).length > 0)
+    .map(([key]) => key.slice(0, key.lastIndexOf(":")).toLowerCase());
+}
+
+/**
+ * Asks what is published.
+ * @param programs - How to find tailscale.
+ * @returns It.
+ * @throws LinkError if tailscale does not answer, or in a form that is not known.
+ */
+async function published(programs: Programs): Promise<Record<string, unknown>> {
+  const serve = await ask(programs, ["serve", "status", "--json"]);
+  if (!isReadable(serve)) throw new LinkError(texts.unreadable);
+
+  return serve;
 }
 
 /**
  * Asks who holds a port.
  * @param port - It.
  * @param programs - How to find tailscale.
- * @param host - The name of this computer; null if it does not matter.
+ * @param host - The name of this computer.
  * @returns It.
  * @throws LinkError if tailscale does not answer.
  */
 async function look(
   port: number,
   programs: Programs,
-  host: string | null,
+  host: string,
 ): Promise<Holder> {
-  return holderOf(
-    await ask(programs, ["serve", "status", "--json"]),
-    port,
-    host,
-  );
+  return holderOf(await published(programs), port, host);
 }
 
 /**
@@ -232,7 +313,7 @@ async function change(programs: Programs, args: string[]): Promise<void> {
  * @param programs - How to find tailscale.
  * @returns It; null if it is not.
  * @throws LinkError if tailscale does not answer or is not connected.
- * @example await linkNow(4780, programs) // "http://mac.tail1.ts.net:4780"
+ * @example await linkNow(4790, programs) // "http://mac.tail1.ts.net:4790"
  */
 export async function linkNow(
   port: number,
@@ -250,7 +331,7 @@ export async function linkNow(
  * @param programs - How to find tailscale.
  * @returns The address, once tailscale confirms it.
  * @throws LinkError if something else uses the port, which stays as it is, or it cannot.
- * @example await publish(4780, programs) // "http://mac.tail1.ts.net:4780"
+ * @example await publish(4790, programs) // "http://mac.tail1.ts.net:4790"
  */
 export async function publish(
   port: number,
@@ -273,22 +354,48 @@ export async function publish(
 
 /**
  * Stops publishing the panel. Any other port stays.
- * @param port - The port of the panel.
+ * @param port - Where the panel listens.
  * @param programs - How to find tailscale.
- * @returns `none` if the port was free; `other` if it leads to something else, which stays.
+ * @returns `none` if the port was free; `other` if it leads to something else and `renamed`
+ *   if only an older name of this computer leads to the panel. Both stay: tailscale only
+ *   removes those of the name of now.
  * @throws LinkError if tailscale does not answer or does not do it.
- * @example await unpublish(4780, programs) // "removed"
+ * @example await unpublish(4790, programs) // "removed"
  */
 export async function unpublish(
   port: number,
   programs: Programs,
-): Promise<"removed" | "none" | "other"> {
-  const { kind } = await look(port, programs, null);
+): Promise<"removed" | "none" | "other" | "renamed"> {
+  const host = nameIn(await ask(programs, ["status", "--json"]));
+  const { kind } = await look(port, programs, host);
   if (kind === "free") return "none";
-  if (kind === "other") return "other";
+  if (kind !== "panel") return kind;
   await change(programs, ["serve", `--http=${port}`, "off"]);
-  const after = await look(port, programs, null);
+  const after = await look(port, programs, host);
   if (after.kind !== "free") throw new LinkError(texts.stillThere(port));
 
   return "removed";
+}
+
+/**
+ * The older names of this computer that still have the panel in a port.
+ * @param port - Where the panel listens.
+ * @param programs - How to find tailscale.
+ * @returns Them.
+ * @throws LinkError if tailscale does not answer.
+ * @example await oldNames(4790, programs) // ["old-mac.tail1.ts.net"]
+ */
+export async function oldNames(
+  port: number,
+  programs: Programs,
+): Promise<string[]> {
+  const host = nameIn(await ask(programs, ["status", "--json"]));
+  const sites = ofPort(part(await published(programs), "Web"), port);
+  const own = sites.filter(([, site]) =>
+    Object.entries(part(site, "Handlers")).every(
+      ([path, handler]) => strangerIn(path, handler, port) === null,
+    ),
+  );
+
+  return namesIn(own).filter((name) => host !== "" && name !== host);
 }

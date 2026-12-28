@@ -151,6 +151,17 @@ export class Actions {
   }
 
   /**
+   * What goes on now.
+   * @returns Each one as in the log.
+   * @example actions.running() // ["close list"]
+   */
+  running(): string[] {
+    return [...this.#going].map(
+      ([key, { name }]) => `${name} ${key.slice(key.lastIndexOf(":") + 1)}`,
+    );
+  }
+
+  /**
    * What closing needs.
    * @param card - The topic.
    * @param onRead - Gets what is read.

@@ -24,8 +24,9 @@ const ATTEMPTS = 4;
  * Whether a process is there.
  * @param pid - Its id.
  * @returns True if it is, even if it belongs to another user.
+ * @example alive(process.pid) // true
  */
-function alive(pid: number): boolean {
+export function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
 
