@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Temas</title>
+    <meta
+      name="theme-color"
+      content="#2145c4"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#0d1846"
+      media="(prefers-color-scheme: dark)"
+    />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Temas" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <link
+      rel="preload"
+      href="/gabarito.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body data-tab="yours">
+    <div class="wrap">
+      <header class="top">
+        <div id="top"></div>
+        <button type="button" class="ic" id="refresh" data-do="refresh">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6" />
+          </svg>
+        </button>
+        <button type="button" class="ic" id="settings" data-do="settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+            <circle cx="16" cy="7" r="3" />
+            <circle cx="8" cy="17" r="3" />
+          </svg>
+        </button>
+      </header>
+      <div id="offline"></div>
+      <main id="main" hidden>
+        <div id="notices"></div>
+        <div class="gs" id="groups" role="group"></div>
+        <div class="cols">
+          <section class="view" id="yours" aria-labelledby="title-yours">
+            <header>
+              <h2 id="title-yours" tabindex="-1"></h2>
+              <div id="close-many"></div>
+            </header>
+            <div class="tix" id="list-yours"></div>
+          </section>
+          <section class="view" id="working" aria-labelledby="title-working">
+            <header><h2 id="title-working" tabindex="-1"></h2></header>
+            <div class="tix" id="list-working"></div>
+          </section>
+          <section class="view" id="next" aria-labelledby="title-next">
+            <header><h2 id="title-next" tabindex="-1"></h2></header>
+            <div class="tix" id="list-next"></div>
+          </section>
+        </div>
+        <section class="view" id="topics" aria-labelledby="title-topics">
+          <div id="plans"></div>
+          <div class="part" id="halves"></div>
+          <div class="part">
+            <header><h2 id="title-topics" tabindex="-1"></h2></header>
+            <div id="list-topics"></div>
+          </div>
+          <div class="part" id="warnings"></div>
+        </section>
+      </main>
+    </div>
+    <nav id="nav" hidden></nav>
+    <dialog id="sheet" aria-labelledby="sheet-title">
+      <div class="sh" id="sheet-body"></div>
+      <!-- An open sheet leaves #told out of what is read, so it has its own. -->
+      <div class="told" id="told-sheet" role="status"></div>
+    </dialog>
+    <div class="told" id="told" role="status"></div>
+    <div id="toast" aria-hidden="true"></div>
+  </body>
+</html>

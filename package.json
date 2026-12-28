@@ -1,0 +1,51 @@
+{
+  "name": "topics-board",
+  "version": "0.1.0",
+  "description": "A local panel for the topics of issue-flow: what waits for you, what is being worked on and what can start.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "topics-board": "bundle/cli.js"
+  },
+  "files": [
+    "bundle"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ramon-sg/topics-board.git"
+  },
+  "scripts": {
+    "build": "tsc && tsc -p web && tsc -p app",
+    "bundle": "node scripts/bundle.mjs && node scripts/bundle-app.mjs",
+    "dev:page": "npm run build && npm run bundle && node test/page/serve.mjs",
+    "test": "npm run build && npm run bundle && node --test test/*.test.mjs",
+    "prepublishOnly": "npm test",
+    "lint": "oxlint",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "issue:start": "bun x --bun @ramon-sg/issue-flow@0.10.0 issue start",
+    "issue:start:free": "bun x --bun @ramon-sg/issue-flow@0.10.0 issue start --free",
+    "worktree:prune": "bun x --bun @ramon-sg/issue-flow@0.10.0 worktree prune",
+    "pr:worktree": "bun x --bun @ramon-sg/issue-flow@0.10.0 pr worktree",
+    "claude:auto": "claude --settings .claude/repo-guard.auto-mode.json --permission-mode auto",
+    "claude:free": "echo 'claude:free: sin sandbox y sin preguntas de permisos, solo en esta sesión.' >&2 && claude --settings '{\"sandbox\":{\"enabled\":false}}' --dangerously-skip-permissions"
+  },
+  "devDependencies": {
+    "@ramon-sg/eslint-plugin": "0.1.0",
+    "@types/node": "^24.0.0",
+    "electron": "45.8.2",
+    "esbuild": "0.28.2",
+    "oxlint": "1.90.0",
+    "oxlint-tsgolint": "7.0.2005",
+    "prettier": "3.9.10",
+    "typescript": "^5.9.3",
+    "uqr": "0.1.3"
+  }
+}

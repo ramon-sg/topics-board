@@ -1,0 +1,6 @@
+dist
+bundle
+package-lock.json
+docs
+.agents
+.claude

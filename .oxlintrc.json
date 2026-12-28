@@ -1,0 +1,29 @@
+{
+  "extends": ["./node_modules/@ramon-sg/eslint-plugin/oxlint/base.json"],
+  "options": {
+    "typeAware": true,
+    "typeCheck": true
+  },
+  "settings": {
+    "jsdoc": {
+      "mode": "typescript"
+    }
+  },
+  "ignorePatterns": [
+    "dist/**",
+    "bundle/**",
+    "test/**",
+    ".agents/**",
+    ".claude/**"
+  ],
+  "rules": {
+    "ramon-sg/comment-language": [
+      "error",
+      {
+        "language": "en"
+      }
+    ],
+    "ramon-sg/no-body-comments": "error",
+    "typescript/consistent-type-definitions": ["error", "interface"]
+  }
+}
