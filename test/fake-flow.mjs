@@ -42,7 +42,11 @@ process.exitCode = spawnSync("sh", ["./answer.sh"], { stdio: "inherit" }).status
 
 export function sandbox(context) {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "topics-board-flow-")));
-  context.after(() => rmSync(tmp, { recursive: true, force: true }));
+  // NOTE: a program that was just told to end may still be writing here.
+  const retries = { maxRetries: 10, retryDelay: 100 };
+  context.after(() =>
+    rmSync(tmp, { recursive: true, force: true, ...retries }),
+  );
   const bin = join(tmp, "bin");
   mkdirSync(bin);
   writeFileSync(join(bin, "npm"), INSTALLER(tmp), { mode: 0o755 });

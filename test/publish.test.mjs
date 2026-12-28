@@ -286,6 +286,10 @@ test("no tailscale is told", async (context) => {
 const TIMES = { lookMs: 10, firstMs: 40, mostMs: 100, renewMs: 60 };
 
 function keeper(context, more = {}) {
+  // NOTE: these run in order, and one that fails skips the rest: a keeper that goes on would
+  // hold the whole run, so it ends before its folder is deleted.
+  let end = () => {};
+  context.after(() => end());
   const t = tailscale(mac(context));
   const known = { config: config({ tailscale: true, port: PORT }), links: [] };
   const log = [];
@@ -298,7 +302,7 @@ function keeper(context, more = {}) {
     },
     { ...TIMES, ...more },
   );
-  context.after(() => kept.stop());
+  end = () => kept.stop();
   return { ...t, kept, known, log };
 }
 

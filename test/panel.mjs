@@ -56,6 +56,9 @@ export async function raw(port, start, headers = [], body = "") {
 }
 
 export async function panel(context, options = {}) {
+  // NOTE: these run in order: the panel ends before its folder is deleted.
+  let end = () => {};
+  context.after(() => end());
   const s = mac(context);
   const {
     topics = [topic("list")],
@@ -115,7 +118,7 @@ export async function panel(context, options = {}) {
       ...more.sources?.(known),
     },
   });
-  context.after(() => running.stop());
+  end = () => running.stop();
 
   const { port } = running;
   const local = `Host: 127.0.0.1:${port}`;
