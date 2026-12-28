@@ -16,8 +16,14 @@ import { programsOf } from "../dist/programs.js";
 const INSTALLER = (tmp) => `#!/bin/sh
 printf '%s\\n' "$(basename "$0")" "$PWD" "$@" --end >> "${tmp}/installs.txt"
 for last; do :; done
+command -v node > "${tmp}/node.txt"
 . "${tmp}/install.sh"
 `;
+
+// Runs what it is given with the real one, and installs with the false one.
+const RUNTIME = (tmp) => `#!/bin/sh
+if [ "$1" != add ]; then exec "${process.execPath}" "$@"; fi
+${INSTALLER(tmp).replace("#!/bin/sh\n", "")}`;
 
 const INSTALL = (tmp) => `
 to=node_modules/@ramon-sg/issue-flow
@@ -39,23 +45,36 @@ export function sandbox(context) {
   context.after(() => rmSync(tmp, { recursive: true, force: true }));
   const bin = join(tmp, "bin");
   mkdirSync(bin);
-  for (const name of ["npm", "bun"]) {
-    writeFileSync(join(bin, name), INSTALLER(tmp), { mode: 0o755 });
+  writeFileSync(join(bin, "npm"), INSTALLER(tmp), { mode: 0o755 });
+  for (const name of ["node", "bun"]) {
+    writeFileSync(join(bin, name), RUNTIME(tmp), { mode: 0o755 });
   }
   writeFileSync(join(tmp, "install.sh"), INSTALL(tmp));
   writeFileSync(join(tmp, "cli.js"), CLI);
   const log = join(tmp, "installs.txt");
+  const programsWith = (
+    runtime = { file: join(bin, "node"), isBun: false },
+    path = `${bin}:/usr/bin:/bin`,
+  ) =>
+    programsOf(
+      {
+        HOME: join(tmp, "home"),
+        XDG_CACHE_HOME: join(tmp, "cache"),
+        PATH: path,
+        // NOTE: with these, nothing would start.
+        NODE_OPTIONS: "--require=/nowhere/evil.js",
+        BUN_OPTIONS: "--preload=/nowhere/evil.js",
+      },
+      runtime,
+    );
   return {
     tmp,
     cache: join(tmp, "cache", "topics-board", "issue-flow"),
-    programs: programsOf({
-      HOME: join(tmp, "home"),
-      XDG_CACHE_HOME: join(tmp, "cache"),
-      PATH: `${bin}:/usr/bin:/bin`,
-      // NOTE: with these, nothing would start.
-      NODE_OPTIONS: "--require=/nowhere/evil.js",
-      BUN_OPTIONS: "--preload=/nowhere/evil.js",
-    }),
+    bin,
+    programs: programsWith(),
+    programsWith,
+    /** The `node` an installer would find. */
+    nodeOfInstaller: () => readFileSync(join(tmp, "node.txt"), "utf8").trim(),
     onInstall: (script) => writeFileSync(join(tmp, "install.sh"), script),
     normalInstall: INSTALL(tmp),
     /** Each install: the program, its folder and its arguments. */

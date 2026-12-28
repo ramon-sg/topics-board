@@ -78,6 +78,29 @@ export function keyOf(repo: string, id: string): string {
 }
 
 /**
+ * The key of a topic that a repo names.
+ * @param repo - The repo that names it.
+ * @param reference - Its id or, if another repo lists it, `owner/name:id`.
+ * @returns Its key, in lower case: GitHub ignores it in the names of repos.
+ * @example lookupKey("acme/widgets", "Acme/API:pay") // "acme/api:pay"
+ */
+export function lookupKey(repo: string, reference: string): string {
+  const key = reference.includes(":") ? reference : keyOf(repo, reference);
+
+  return key.toLowerCase();
+}
+
+/**
+ * Whether nothing is left to do in a topic.
+ * @param topic - Only its state matters.
+ * @returns True if it is done or discarded.
+ * @example isOver({ ...topic, state: "discarded" }) // true
+ */
+export function isOver(topic: Pick<Topic, "state">): boolean {
+  return topic.state === "done" || topic.state === "discarded";
+}
+
+/**
  * The topics of every repo that was read.
  * @param input - What was read.
  * @returns Them, in the order of the repos.
@@ -148,41 +171,51 @@ function worktreeOf(
 }
 
 /**
- * The topic a session works on: the one whose open PR is on the branch of its worktree or,
- * without one, the one it is named after, if it runs in a checkout of its repos.
+ * Whether a topic has an open PR on a branch.
+ * @param topic - Its PRs are looked at.
+ * @param branch - Its name; null is on none.
+ * @returns True if so.
+ */
+function isOpenOn(topic: Topic, branch: string | null): boolean {
+  return (
+    branch !== null &&
+    topic.prs.some((pr) => pr.state === "OPEN" && pr.branch === branch)
+  );
+}
+
+/**
+ * The topics a session may work on: those whose open PR is on the branch of its worktree
+ * or, without any, those it is named after, if it runs in a checkout of their repos. Of
+ * these, one being worked on goes before one that is not, and a finished one goes last.
  * @param session - One that is alive.
  * @param topics - All of them.
- * @param places - The places found so far, by key.
  * @param input - What was read.
- * @returns The key of the topic, or undefined.
+ * @returns Those that tie; it is only of a topic if there is one.
  */
-function topicOfSession(
+function topicsOfSession(
   session: Session,
   topics: Listed[],
-  places: ReadonlyMap<string, Place>,
   input: BoardInput,
-): string | undefined {
+): Listed[] {
   const { cwd, name } = session;
   // NOTE: a worktree may be inside another one: the innermost is where it runs.
-  const [folder] = Object.values(input.worktrees)
-    .flatMap(({ worktrees }) => worktrees.map(({ path }) => path))
-    .filter((path) => isInside(path, cwd))
-    .reduce<string[]>(
-      ([best = ""], path) => [path.length > best.length ? path : best],
+  const [inner] = Object.entries(input.worktrees)
+    .flatMap(([repo, { worktrees }]) =>
+      worktrees.map(({ path, branch }) => ({ repo, path, branch })),
+    )
+    .filter(({ path }) => isInside(path, cwd))
+    .reduce<Array<{ repo: string; path: string; branch: string | null }>>(
+      ([best], one) => [
+        best !== undefined && best.path.length >= one.path.length ? best : one,
+      ],
       [],
     );
 
-  const byBranch = topics.find(
-    ({ key, topic }) =>
-      folder !== undefined &&
-      places.get(key)?.worktree?.path === folder &&
-      topic.prs.some(
-        ({ state, branch }) =>
-          state === "OPEN" && branch === places.get(key)?.worktree?.branch,
-      ),
+  const byBranch = topics.filter(
+    ({ repo, topic }) => repo === inner?.repo && isOpenOn(topic, inner.branch),
   );
 
-  if (byBranch !== undefined) return byBranch.key;
+  if (byBranch.length > 0) return byBranch;
 
   const named = topics.filter(
     ({ topic, repo, data }) =>
@@ -191,9 +224,11 @@ function topicOfSession(
         isInRepo(input.worktrees[data.repo], cwd)),
   );
 
-  return CLAIMS.flatMap((states) =>
-    named.filter(({ topic }) => states.includes(topic.state)),
-  )[0]?.key;
+  return (
+    CLAIMS.map((states) =>
+      named.filter(({ topic }) => states.includes(topic.state)),
+    ).find((tied) => tied.length > 0) ?? []
+  );
 }
 
 /**
@@ -242,6 +277,37 @@ export function findPlaces(input: BoardInput): Map<string, Place> {
   const checkoutOf = (repo: string): string | null =>
     worktrees[repo]?.path ?? config.repos[repo]?.path ?? null;
 
+  const users = input.sessions.map((session) => ({
+    session,
+    tied: topicsOfSession(session, topics, input),
+  }));
+
+  /**
+   * The worktree of a topic, unless it is over and another one works there now.
+   * @param listed - The topic.
+   * @returns It, or null.
+   */
+  const freeWorktreeOf = (listed: Listed): Worktree | null => {
+    const { key, topic, repo } = listed;
+    const worktree = worktreeOf(topic, worktrees[repo]);
+    if (worktree === null || !isOver(topic)) return worktree;
+
+    const isTaken =
+      topics.some(
+        (other) =>
+          other.key !== key &&
+          other.repo === repo &&
+          isOpenOn(other.topic, worktree.branch),
+      ) ||
+      users.some(
+        ({ session, tied }) =>
+          isInside(worktree.path, session.cwd) &&
+          tied.some((other) => other.key !== key),
+      );
+
+    return isTaken ? null : worktree;
+  };
+
   const places = new Map<string, Place>(
     topics.map((listed) => [
       listed.key,
@@ -251,16 +317,18 @@ export function findPlaces(input: BoardInput): Map<string, Place> {
         mainCheckout: checkoutOf(listed.data.repo),
         repo: listed.repo,
         checkout: checkoutOf(listed.repo),
-        worktree: worktreeOf(listed.topic, worktrees[listed.repo]),
+        worktree: freeWorktreeOf(listed),
         workspace: workspaceOf(listed, topics, input),
         session: null,
       },
     ]),
   );
 
-  for (const session of input.sessions) {
-    const key = topicOfSession(session, topics, places, input);
-    const place = key === undefined ? undefined : places.get(key);
+  for (const { session, tied } of users) {
+    const [only] = tied;
+    const place =
+      only === undefined || tied.length > 1 ? undefined : places.get(only.key);
+
     if (
       place !== undefined &&
       (place.session === null || place.session.startedAt < session.startedAt)

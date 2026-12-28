@@ -1,15 +1,22 @@
 // Tests of `issueFlow`, with a false installer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   statSync,
+  symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { programsOf } from "../dist/programs.js";
 import { issueFlow } from "../dist/issue-flow.js";
 import { sandbox } from "./fake-flow.mjs";
 
@@ -46,17 +53,17 @@ test("installs the pinned version once, away from the checkout", async (context)
   assert.equal(modeOf(join(s.cache, "0.10.0")), 0o700);
 });
 
-test("without npm it installs with bun, and without node it runs with bun", async (context) => {
+test("under Bun, that same Bun installs and runs it", async (context) => {
   const s = sandbox(context);
   const path = s.repo("widgets", "");
   writeFileSync(join(path, "bunfig.toml"), 'preload = ["./evil.js"]\n');
-  const { find } = s.programs;
-  const bun = join(s.tmp, "bin", "bun");
+  const bun = join(s.bin, "bun");
 
-  const flow = await issueFlow("acme/widgets", path, {
-    ...s.programs,
-    find: (name) => (name === "bun" ? bun : name === "sh" ? find(name) : null),
-  });
+  const flow = await issueFlow(
+    "acme/widgets",
+    path,
+    s.programsWith({ file: bun, isBun: true }),
+  );
 
   const [[name, , ...args]] = s.installs();
   assert.equal(name, "bun");
@@ -69,6 +76,104 @@ test("without npm it installs with bun, and without node it runs with bun", asyn
   const file = config.replace("--config=", "");
   assert.ok(file.startsWith(`${s.cache}/`));
   assert.doesNotMatch(readFileSync(file, "utf8"), /preload/);
+});
+
+test("a node shim in PATH neither runs it nor installs it", async (context) => {
+  const s = sandbox(context);
+  const path = s.repo("widgets", "");
+  const shims = join(s.tmp, "shims");
+  mkdirSync(shims);
+  writeFileSync(join(shims, "node"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const search = `${shims}:/usr/bin:/bin`;
+
+  for (const [index, name] of ["node", "bun"].entries()) {
+    const file = join(s.bin, name);
+    const runtime = { file, isBun: name === "bun" };
+    const repo = s.repo(name, "", {
+      tools: { "@ramon-sg/issue-flow": `0.10.${index}` },
+    });
+    const flow = await issueFlow(
+      "acme/widgets",
+      repo,
+      s.programsWith(runtime, search),
+    );
+    assert.equal(flow.file, file);
+    assert.equal(s.nodeOfInstaller(), join(s.bin, "node"));
+  }
+
+  assert.deepEqual(programsOf({ PATH: search }).runtime, {
+    file: process.execPath,
+    isBun: process.versions.bun !== undefined,
+  });
+});
+
+test("with a bare PATH, npm is found beside the node of the panel", async (context) => {
+  const s = sandbox(context);
+  const programs = s.programsWith(undefined, "/usr/bin:/bin");
+
+  assert.equal(programs.find("npm"), join(s.bin, "npm"));
+  const flow = await issueFlow("acme/widgets", s.repo("a", ""), programs);
+  assert.equal(flow.problem, undefined);
+  assert.equal(s.installs()[0][0], "npm");
+});
+
+test("without npm, bun installs it and node still runs it", async (context) => {
+  const s = sandbox(context);
+  const flow = await issueFlow("acme/widgets", s.repo("a", ""), {
+    ...s.programs,
+    find: (name) => (name === "bun" ? join(s.bin, "bun") : null),
+  });
+
+  assert.equal(s.installs()[0][0], "bun");
+  assert.deepEqual(flow, { file: join(s.bin, "node"), args: [cliOf(s)] });
+});
+
+test("an install that is not only the user's is never run", async (context) => {
+  const s = sandbox(context);
+  const path = s.repo("widgets", "");
+  await issueFlow("acme/widgets", path, s.programs);
+  const planted = join(s.tmp, "planted");
+  const folder = join(s.cache, "0.10.0");
+  renameSync(folder, planted);
+  symlinkSync(planted, folder);
+
+  const linked = await issueFlow("acme/widgets", path, s.programs);
+  assert.equal(linked.problem, undefined);
+  assert.ok(lstatSync(folder).isDirectory());
+  assert.ok(existsSync(join(planted, "node_modules")));
+  assert.equal(s.installs().length, 2);
+
+  chmodSync(folder, 0o770);
+  await issueFlow("acme/widgets", path, s.programs);
+  assert.equal(s.installs().length, 3);
+  assert.equal(modeOf(folder), 0o700);
+
+  chmodSync(s.cache, 0o777);
+  const open = await issueFlow("acme/widgets", path, s.programs);
+  assert.match(open.problem, /no es solo tuya.*Bórrala/);
+  assert.equal(s.installs().length, 3);
+});
+
+test("what an interrupted install left is deleted once it is old", async (context) => {
+  const s = sandbox(context);
+  const path = s.repo("widgets", "");
+  await issueFlow("acme/widgets", path, s.programs);
+  const old = `.0.10.0-${randomUUID()}`;
+  const recent = `.0.11.0-${randomUUID()}`;
+  for (const name of [old, recent, ".other"]) {
+    mkdirSync(join(s.cache, name, "node_modules"), { recursive: true });
+  }
+  const hourAgo = new Date(Date.now() - 3_600_000);
+  for (const name of [old, ".other"]) {
+    utimesSync(join(s.cache, name), hourAgo, hourAgo);
+  }
+
+  await issueFlow("acme/widgets", path, s.programs);
+
+  assert.deepEqual(
+    readdirSync(s.cache).sort(),
+    [recent, ".other", "0.10.0"].sort(),
+  );
 });
 
 test("a failed install is a problem, leaves nothing and is tried again", async (context) => {
@@ -119,6 +224,6 @@ test("without any program it says which one is missing", async (context) => {
     find: () => null,
   });
 
-  assert.match(flow.problem, /«node»/);
+  assert.match(flow.problem, /«npm»/);
   assert.deepEqual(s.installs(), []);
 });

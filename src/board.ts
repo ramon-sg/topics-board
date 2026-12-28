@@ -4,15 +4,17 @@
  * anything of the sessions that are not of a topic.
  */
 import { withoutHome } from "./home.js";
-import { messages } from "./messages.js";
 import {
   findPlaces,
+  isOver,
   keyOf,
   listTopics,
+  lookupKey,
   type BoardInput,
   type Listed,
   type Place,
 } from "./places.js";
+import { problemsOf, type BoardProblem } from "./problems.js";
 import type { RepoData } from "./repos.js";
 import type {
   Concession,
@@ -48,7 +50,10 @@ export interface Steps {
   pr: boolean;
   /** False while another PR of the topic is open. */
   merged: boolean;
-  /** Null if it cannot be known, with data of version 2. */
+  /**
+   * Null if it cannot be known: with data of version 2, or if the worktrees of its repo are
+   * not known.
+   */
   closed: boolean | null;
 }
 
@@ -140,14 +145,6 @@ export interface BoardStub {
   provider: TopicRef;
 }
 
-/** Something to look at in a repo. */
-export interface BoardProblem {
-  repo: string;
-  /** Whether nothing of the repo could be read. */
-  unread: boolean;
-  text: string;
-}
-
 /** The state of the panel. */
 export interface Board {
   /** When it was read. */
@@ -197,8 +194,7 @@ interface Situation {
  */
 function isToClose(listed: Listed, place: Place | undefined): boolean {
   const { data, topic } = listed;
-  const isOver = topic.state === "done" || topic.state === "discarded";
-  if (data.dataVersion === 2 || !isOver) return false;
+  if (data.dataVersion === 2 || !isOver(topic)) return false;
   if (topic.prs.some(({ state }) => state === "OPEN")) return false;
 
   // NOTE: without an open PR, the worktree of the place is the one of a merged PR.
@@ -232,20 +228,26 @@ function sectionOf(situation: Situation): { section: Section; reason: Reason } {
   };
 }
 
+/** The topics by their key in lower case. */
+type Topics = ReadonlyMap<string, Listed>;
+
 /**
- * Counts the topics that wait for one, directly or through others.
+ * Counts the topics that wait for one, directly or through others. Those that are over do
+ * not wait.
  * @param listed - The topic.
+ * @param topics - All of them, of every repo.
  * @returns How many, without counting itself even if they wait in a circle.
  */
-function countUnblocked(listed: Listed): number {
-  const direct = new Map(
-    listed.data.topics.map(({ id, unblocks }) => [id, unblocks]),
-  );
-
-  const seen = new Set([listed.topic.id]);
+function countUnblocked(listed: Listed, topics: Topics): number {
+  const seen = new Set([listed.key.toLowerCase()]);
   // NOTE: a Set also goes through what is added to it meanwhile.
-  for (const id of seen) {
-    for (const next of direct.get(id) ?? []) seen.add(next);
+  for (const key of seen) {
+    const from = topics.get(key);
+    for (const reference of from?.topic.unblocks ?? []) {
+      const next = lookupKey(from?.data.repo ?? "", reference);
+      const waits = topics.get(next)?.topic;
+      if (waits === undefined || !isOver(waits)) seen.add(next);
+    }
   }
 
   return seen.size - 1;
@@ -273,12 +275,17 @@ function ageOf(prs: TopicPr[], now: Date): number | null {
  * Which steps of a topic are behind.
  * @param listed - What its repo says of it.
  * @param section - Where its card goes: one still to close is not closed.
+ * @param hasCheckout - Whether the worktrees of its repo are known.
  * @returns True for those that are.
  */
-function stepsOf(listed: Listed, section: Section): Steps {
-  const { issue, prs, state } = listed.topic;
-  const over = state === "done" || state === "discarded";
-  const isKnown = !over || listed.data.dataVersion !== 2;
+function stepsOf(
+  listed: Listed,
+  section: Section,
+  hasCheckout: boolean,
+): Steps {
+  const { issue, prs } = listed.topic;
+  const over = isOver(listed.topic);
+  const isKnown = !over || (listed.data.dataVersion !== 2 && hasCheckout);
 
   return {
     issue: issue !== null,
@@ -304,22 +311,36 @@ function sessionOf(place: Place | undefined): Card["session"] {
   };
 }
 
-/** Finds the topic something names, from the repo that lists it. */
-type FindTopic = (repo: string, id: string) => TopicRef;
+/**
+ * Finds the topic something names.
+ * @param topics - All of them.
+ * @param repo - The repo that names it.
+ * @param reference - What it writes.
+ * @returns Its key and title.
+ */
+function refOf(topics: Topics, repo: string, reference: string): TopicRef {
+  const known = topics.get(lookupKey(repo, reference));
+  const written = reference.includes(":") ? reference : keyOf(repo, reference);
+
+  return {
+    key: known?.key ?? written,
+    title: known?.topic.title || reference,
+  };
+}
 
 /**
  * Makes the card of a topic.
  * @param listed - What its repo says of it.
  * @param place - What this computer has of it.
  * @param input - What was read.
- * @param find - Finds the topics it names.
+ * @param topics - All of them, by key.
  * @returns What the page shows of it.
  */
 function cardOf(
   listed: Listed,
   place: Place | undefined,
   input: BoardInput,
-  find: FindTopic,
+  topics: Topics,
 ): Card {
   const { key, data, topic, repo } = listed;
   const { id, state, issue, prs } = topic;
@@ -351,9 +372,11 @@ function cardOf(
       draft,
       attention,
     })),
-    steps: stepsOf(listed, where.section),
-    waitingFor: topic.waitingFor.map((awaited) => find(data.repo, awaited)),
-    unblocks: countUnblocked(listed),
+    steps: stepsOf(listed, where.section, input.worktrees[repo] !== undefined),
+    waitingFor: topic.waitingFor.map((awaited) =>
+      refOf(topics, data.repo, awaited),
+    ),
+    unblocks: countUnblocked(listed, topics),
     ageMs: ageOf(prs, input.now),
     session: sessionOf(place),
     hasWorktree: !!place?.worktree,
@@ -393,12 +416,19 @@ function progressOf(cards: Card[]): Progress {
  * The groups of a repo.
  * @param data - The repo.
  * @param cards - All of them.
+ * @param worktrees - What is known of each repo. A finished topic of any other may still be
+ *   open, so its group is not finished.
  * @returns Its groups.
  */
-function groupsOf(data: RepoData, cards: Card[]): BoardGroup[] {
+function groupsOf(
+  data: RepoData,
+  cards: Card[],
+  worktrees: BoardInput["worktrees"],
+): BoardGroup[] {
   return data.groups.map((group) => {
     const key = keyOf(data.repo, group.id);
-    const progress = progressOf(cards.filter((card) => card.group === key));
+    const own = cards.filter((card) => card.group === key);
+    const progress = progressOf(own);
 
     return {
       key,
@@ -410,8 +440,11 @@ function groupsOf(data: RepoData, cards: Card[]): BoardGroup[] {
       guidelines: group.guidelines,
       progress,
       finished:
-        progress.total > 0 &&
-        progress.done + progress.discarded === progress.total,
+        own.length > 0 &&
+        own.every(
+          ({ section, repo }) =>
+            section === "done" && worktrees[repo] !== undefined,
+        ),
     };
   });
 }
@@ -420,13 +453,13 @@ function groupsOf(data: RepoData, cards: Card[]): BoardGroup[] {
  * The open concessions, each one once: the repo that holds one lists it, and so does the
  * main repo of its topic, which is the one that knows if it is due.
  * @param repos - The repos that were read.
- * @param find - Finds the topics they name.
+ * @param topics - All of them, by key.
  * @param groupOf - The group of a topic, by its key.
  * @returns Them, the due ones first.
  */
 function concessionsOf(
   repos: RepoData[],
-  find: FindTopic,
+  topics: Topics,
   groupOf: (key: string) => string | null,
 ): BoardConcession[] {
   const listed = repos.flatMap((data) =>
@@ -444,7 +477,7 @@ function concessionsOf(
   }
 
   const all = [...found.values()].map(({ one, from }): BoardConcession => {
-    const topic = find(from, one.topic);
+    const topic = refOf(topics, from, one.topic);
     const { revisit } = one;
 
     return {
@@ -462,7 +495,7 @@ function concessionsOf(
         revisit.kind === "topic"
           ? {
               kind: "topic",
-              topic: find(from, revisit.id),
+              topic: refOf(topics, from, revisit.id),
               reason: revisit.reason,
             }
           : revisit,
@@ -474,38 +507,8 @@ function concessionsOf(
 }
 
 /**
- * What to look at in each repo.
- * @param input - What was read.
- * @returns First the repos that could not be read, also those of the settings.
- */
-function problemsOf(input: BoardInput): BoardProblem[] {
-  const settings = Object.entries(input.config.repoProblems).map(
-    ([repo, text]) => ({ repo, unread: true, text }),
-  );
-
-  const unread = input.repos.flatMap((data) =>
-    "problem" in data
-      ? [{ repo: data.repo, unread: true, text: data.problem }]
-      : [],
-  );
-
-  const read = input.repos.flatMap((data) => {
-    if ("problem" in data) return [];
-    const { repo, problems, rejected, warnings } = data;
-    const { badTopics, rejected: leftOut, warnings: warned } = messages.repos;
-
-    return [
-      ...rejected.slice(0, 1).map((at) => leftOut(rejected.length, at)),
-      ...(problems > 0 ? [badTopics(problems)] : []),
-      ...(warnings > 0 ? [warned(warnings)] : []),
-    ].map((text) => ({ repo, unread: false, text }));
-  });
-
-  return [...settings, ...unread, ...read];
-}
-
-/**
- * Whether a topic uses a slot, apart from those being started. One with an issue only does while its session is alive.
+ * Whether a topic uses a slot, apart from those being started. One with an issue only does
+ * while its session is alive.
  * @param card - The topic.
  * @returns True if so.
  */
@@ -524,33 +527,15 @@ function usesSlot(card: Card): boolean {
  * @example buildBoard(input).cards.filter(({ section }) => section === "yours")
  */
 export function buildBoard(input: BoardInput): Board {
-  const topics = listTopics(input);
+  const listed = listTopics(input);
   const places = findPlaces(input);
   const repos = input.repos.flatMap((data) =>
     "problem" in data ? [] : [data],
   );
 
-  const byKey = new Map(topics.map((one) => [one.key.toLowerCase(), one]));
-
-  /**
-   * Finds a topic by how a repo names it.
-   * @param repo - The one that lists it.
-   * @param id - What it writes.
-   * @returns Its key and title.
-   */
-  const find: FindTopic = (repo, id) => {
-    // NOTE: a topic of another repo is named `owner/name:id`, which is its key.
-    const key = id.includes(":") ? id : keyOf(repo, id);
-    const known = byKey.get(key.toLowerCase());
-
-    return {
-      key: known?.key ?? key,
-      title: known?.topic.title || id,
-    };
-  };
-
-  const cards = topics.map((listed) =>
-    cardOf(listed, places.get(listed.key), input, find),
+  const topics = new Map(listed.map((one) => [one.key.toLowerCase(), one]));
+  const cards = listed.map((one) =>
+    cardOf(one, places.get(one.key), input, topics),
   );
 
   const groupByCard = new Map(cards.map(({ key, group }) => [key, group]));
@@ -574,13 +559,13 @@ export function buildBoard(input: BoardInput): Board {
     moreWaitingThanWorking:
       cards.filter(({ reason }) => reason === "ready").length >
       cards.filter(({ section }) => section === "working").length,
-    groups: repos.flatMap((data) => groupsOf(data, cards)),
+    groups: repos.flatMap((data) => groupsOf(data, cards, input.worktrees)),
     cards,
-    concessions: concessionsOf(repos, find, groupOf),
+    concessions: concessionsOf(repos, topics, groupOf),
     stubs: repos.flatMap(({ repo, pendingStubs }) =>
       pendingStubs.map((stub) => {
-        const consumer = find(repo, stub.consumer);
-        const provider = find(repo, stub.provider);
+        const consumer = refOf(topics, repo, stub.consumer);
+        const provider = refOf(topics, repo, stub.provider);
 
         return {
           repo,
@@ -591,7 +576,7 @@ export function buildBoard(input: BoardInput): Board {
         };
       }),
     ),
-    problems: problemsOf(input),
+    problems: problemsOf(input, listed),
   };
 
   return withoutHome(board, input.home);

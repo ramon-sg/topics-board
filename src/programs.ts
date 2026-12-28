@@ -4,7 +4,7 @@
  */
 import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, isAbsolute, join, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, sep } from "node:path";
 
 /** The folder that holds the shims of each cmux session. */
 const SHIMS = "cmux-cli-shims";
@@ -104,12 +104,25 @@ export function findProgram(
   return versioned;
 }
 
+/** The node or bun that runs the panel. */
+export interface Runtime {
+  file: string;
+  isBun: boolean;
+}
+
 /** How the panel finds the programs it runs, and the environment they get. */
 export interface Programs {
   /** Where a program is, or null. */
   find: (name: string) => string | null;
   env: NodeJS.ProcessEnv;
+  runtime: Runtime;
 }
+
+/** The one this process runs in. */
+const OWN_RUNTIME: Runtime = {
+  file: process.execPath,
+  isBun: process.versions.bun !== undefined,
+};
 
 /**
  * Variables that are not passed on: they make git or `issue-flow` look at another repo, or
@@ -126,24 +139,26 @@ const NOT_PASSED = [
 
 /**
  * The programs of an environment. What they run is looked for in the usual places too, since
- * the panel may start with a bare `PATH`; nothing asks for a password. The node or bun that
- * runs the panel is preferred: a shim would choose the version of the folder it runs in.
+ * the panel may start with a bare `PATH`; nothing asks for a password.
  * @param env - The environment of the panel.
+ * @param runtime - What runs the panel. npm is looked for beside it first: a shim would
+ *   choose the version of the folder it runs in.
  * @returns How to find them and what to run them with.
  * @example programsOf(process.env).find("git")
  */
-export function programsOf(env: NodeJS.ProcessEnv): Programs {
+export function programsOf(
+  env: NodeJS.ProcessEnv,
+  runtime: Runtime = OWN_RUNTIME,
+): Programs {
   const kept = Object.entries(env).filter(
     ([name]) => !NOT_PASSED.includes(name),
   );
 
-  const own = process.versions.bun === undefined ? "node" : "bun";
+  const npm = join(dirname(runtime.file), "npm");
 
   return {
     find: (name) =>
-      name === own && isProgram(process.execPath)
-        ? process.execPath
-        : findProgram(name, env),
+      name === "npm" && isProgram(npm) ? npm : findProgram(name, env),
     env: {
       ...Object.fromEntries(kept),
       PATH: [env.PATH, ...knownFolders("gh", env)]
@@ -151,5 +166,6 @@ export function programsOf(env: NodeJS.ProcessEnv): Programs {
         .join(delimiter),
       GIT_TERMINAL_PROMPT: "0",
     },
+    runtime,
   };
 }

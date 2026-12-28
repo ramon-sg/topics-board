@@ -56,6 +56,13 @@ Opciones:
       `La carpeta de ${repo} es de ${found}. Corrige su «path» en board.json.`,
     noTopics: (repo: string): string =>
       `${repo} no tiene docs/topics. Créala con issue-flow topics setup en ese repo.`,
+    noWorktrees: (repo: string): string =>
+      `Git no pudo listar los worktrees de ${repo}, así que no se sabe si sus temas terminados siguen abiertos. Prueba git worktree list en ese repo.`,
+    notInSettings: (repo: string): string =>
+      `${repo} no está en board.json y hay temas que se trabajan ahí. Agrégalo con issue-flow topics setup en ese repo.`,
+    unsafeCache: (repo: string): string =>
+      `No se puede leer ${repo}: la carpeta de topics-board en la caché no es solo tuya, y otro podría cambiar lo que se corre. Bórrala y vuelve a intentar.`,
+    somePath: "(ruta)",
     badTopics: (count: number): string =>
       `Problemas al leer sus temas: ${count}. Míralos con issue-flow topics check en ese repo.`,
     warnings: (count: number): string =>

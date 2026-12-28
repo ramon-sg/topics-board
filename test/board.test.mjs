@@ -204,6 +204,124 @@ test("what is not of the topic does not make it to close", () => {
   );
 });
 
+test("a done topic does not claim the worktree another topic works in", () => {
+  const done = topic("list", "done", { prs: [merged()] });
+  const sections = (other, sessions = []) =>
+    buildBoard(
+      input([repo([done, other])], {
+        ...checkouts([worktree("feat/list")]),
+        sessions,
+      }),
+    ).cards.map(({ section, hasWorktree }) => [section, hasWorktree]);
+
+  assert.deepEqual(
+    sections(topic("cart", "in-progress", { prs: [pr({ number: 9 })] })),
+    [
+      ["done", false],
+      ["working", true],
+    ],
+  );
+  const cart = topic("cart", "with-issue");
+  const inside = session({ cwd: "/work/wt/feat/list/src", name: "cart" });
+  assert.deepEqual(sections(cart, [inside])[0], ["done", false]);
+  assert.deepEqual(sections(cart)[0], ["yours", true]);
+  assert.deepEqual(sections(cart, [{ ...inside, name: "list" }])[0], [
+    "yours",
+    true,
+  ]);
+});
+
+test("without the worktrees of a repo it does not say its topics are closed", () => {
+  const done = topic("list", "done", { prs: [merged()] });
+  const elsewhere = topic("cart", "discarded", { repo: "acme/gone" });
+  const board = buildBoard(
+    input(
+      [
+        repo([done], { groups: [group("shop")] }),
+        repo([{ ...elsewhere, group: "store" }], {
+          repo: "acme/api",
+          groups: [group("store")],
+        }),
+      ],
+      { worktrees: { "acme/api": { path: "/work/api", worktrees: [] } } },
+    ),
+  );
+
+  assert.deepEqual(
+    board.cards.map(({ steps }) => steps.closed),
+    [null, null],
+  );
+  assert.deepEqual(
+    board.groups.map(({ finished }) => finished),
+    [false, false],
+  );
+  assert.deepEqual(
+    board.problems.map(({ repo: name, unread }) => [name, unread]),
+    [
+      ["acme/widgets", false],
+      ["acme/gone", false],
+    ],
+  );
+  assert.match(board.problems[0].text, /git worktree list/);
+  assert.match(board.problems[1].text, /no está en board\.json/);
+});
+
+test("a session that ties between topics goes to none", () => {
+  const twice = [
+    repo([topic("list", "in-progress", { prs: [pr()] })]),
+    repo(
+      [topic("list", "in-progress", { prs: [pr()], repo: "acme/widgets" })],
+      { repo: "acme/api" },
+    ),
+  ];
+  for (const one of [
+    session({ name: "list" }),
+    session({ cwd: "/work/wt/feat/list" }),
+  ]) {
+    const { cards } = buildBoard(
+      input(twice, {
+        worktrees: {
+          "acme/widgets": {
+            path: "/work/widgets",
+            worktrees: [worktree("feat/list")],
+          },
+          "acme/api": { path: "/work/api", worktrees: [] },
+        },
+        sessions: [one],
+      }),
+    );
+    assert.deepEqual(
+      cards.map((card) => card.session),
+      [null, null],
+    );
+  }
+});
+
+test("counts once each topic it unblocks, also of other repos, but not the finished", () => {
+  const { cards } = buildBoard(
+    input([
+      repo([
+        topic("list", "free", {
+          unblocks: ["cart", "acme/widgets:cart", "Acme/API:pay", "old"],
+        }),
+        topic("cart", "blocked", { unblocks: ["acme/api:pay"] }),
+        topic("old", "done", { unblocks: ["ship"] }),
+        topic("ship", "blocked"),
+      ]),
+      repo(
+        [
+          topic("pay", "blocked", { unblocks: ["send", "acme/widgets:list"] }),
+          topic("send", "blocked"),
+          topic("cart", "discarded"),
+        ],
+        { repo: "acme/api" },
+      ),
+    ]),
+  );
+
+  assert.equal(cards[0].unblocks, 3);
+});
+
 test("a terminal that two topics may claim makes neither to close", () => {
   const shared = (state) =>
     topic("list", state, { repo: "acme/shared", group: null });
@@ -429,8 +547,16 @@ test("a topic with an issue uses a slot only while its session is alive", () => 
 
 test("the home folder is shown as ~ in everything the board carries", () => {
   const base = input([
-    { repo: "acme/gone", problem: "Falta /home/ana/gone, no /home/anabel." },
-    repo([topic("list", "free", { summary: "Lee file:///home/ana/x" })]),
+    {
+      repo: "acme/gone",
+      problem:
+        "Falta /home/ana/gone, no /home/anabel. Mira https://example.com/a/b y docs/topics.",
+    },
+    repo([
+      topic("list", "free", {
+        summary: "Agrega /orders y lee file:///home/ana/x",
+      }),
+    ]),
   ]);
   base.config.repoProblems = {
     "acme/bad": "En /home/ana/.config/agent-kitchen/board.json, mal.",
@@ -441,11 +567,11 @@ test("the home folder is shown as ~ in everything the board carries", () => {
   assert.deepEqual(
     problems.map(({ text }) => text),
     [
-      "En ~/.config/agent-kitchen/board.json, mal.",
-      "Falta ~/gone, no /home/anabel.",
+      "En board.json, mal.",
+      "Falta ~/gone, no (ruta). Mira https://example.com/a/b y docs/topics.",
     ],
   );
-  assert.equal(cards[0].summary, "Lee file://~/x");
+  assert.equal(cards[0].summary, "Agrega /orders y lee file://~/x");
   assert.equal(cards[0].issue, null);
 });
 

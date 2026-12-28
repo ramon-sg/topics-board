@@ -1,8 +1,9 @@
 // Tests of `readSessions`, in a temporary folder.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdtempSync,
   realpathSync,
   rmSync,
@@ -30,8 +31,16 @@ function sandbox(context) {
   };
 }
 
+// As Claude Code writes when its process started.
+const startOf = (pid) =>
+  execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+    env: { PATH: "/usr/bin:/bin", TZ: "UTC", LC_ALL: "C" },
+    encoding: "utf8",
+  }).trim();
+
 const live = (more = {}) => ({
   pid: process.pid,
+  procStart: startOf(process.pid),
   cwd: "/work/widgets",
   name: "list",
   startedAt: 5,
@@ -68,6 +77,34 @@ test("a session whose process is gone does not count", (context) => {
   s.write("dead.json", live({ pid }));
 
   assert.deepEqual(readSessions(s.folder), []);
+});
+
+test("a pid that now is of another process does not count", (context) => {
+  const s = sandbox(context);
+  s.write("reused.json", live({ procStart: "Tue Jan  5 10:00:00 2021" }));
+  s.write("system.json", live({ pid: 1, procStart: startOf(1) }));
+
+  assert.deepEqual(readSessions(s.folder), []);
+});
+
+test("without a start it knows, only a process of claude counts", (context) => {
+  const s = sandbox(context);
+  const sleep = ["/bin/sleep", "/usr/bin/sleep"].find((file) =>
+    existsSync(file),
+  );
+  symlinkSync(sleep, join(s.tmp, "claude"));
+  const claude = spawn(join(s.tmp, "claude"), ["30"], { stdio: "ignore" });
+  context.after(() => claude.kill());
+  const { pid } = claude;
+  s.write("1.json", live({ pid, procStart: undefined, startedAt: 1 }));
+  s.write("2.json", live({ pid, procStart: "12345", startedAt: 2 }));
+  s.write("3.json", live({ procStart: undefined, startedAt: 3 }));
+  s.write("4.json", live({ pid: 1, procStart: undefined, startedAt: 4 }));
+
+  assert.deepEqual(
+    readSessions(s.folder).map(({ startedAt }) => startedAt),
+    [1, 2],
+  );
 });
 
 test("skips a half written file and whatever it does not expect", (context) => {

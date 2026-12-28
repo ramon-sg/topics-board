@@ -1,5 +1,10 @@
 /** @file Runs a program with a list of arguments, for a limited time and output. */
-import { spawn, type ChildProcess } from "node:child_process";
+import {
+  spawn,
+  type ChildProcess,
+  type ChildProcessByStdio,
+} from "node:child_process";
+import type { Readable } from "node:stream";
 
 /** Where and how a program runs. */
 export interface RunOptions {
@@ -56,12 +61,20 @@ export async function run(
     const err: Buffer[] = [];
     let size = 0;
 
-    const child = spawn(file, args, {
-      cwd,
-      env,
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: true,
-    });
+    let child: ChildProcessByStdio<null, Readable, Readable>;
+    try {
+      child = spawn(file, args, {
+        cwd,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+        detached: true,
+      });
+    } catch (error) {
+      const stderr = error instanceof Error ? error.message : String(error);
+      resolve({ code: null, stdout: "", stderr, stopped: null });
+
+      return;
+    }
 
     /**
      * Gives the result; only the first call counts.

@@ -6,7 +6,7 @@ import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { isObject } from "./json.js";
-import { alive } from "./lock.js";
+import { findProcesses, isSameProcess, type Process } from "./processes.js";
 
 /** A session whose process is there. */
 export interface Session {
@@ -51,12 +51,19 @@ function realFolder(path: string): string {
   }
 }
 
+/** The file of a session, before looking for its process. */
+interface Written {
+  pid: number;
+  procStart: unknown;
+  session: Session;
+}
+
 /**
  * Reads the file of a session.
  * @param file - Where it is.
- * @returns The session; null if its process is gone or the file is not as expected.
+ * @returns What it says; null if it is not as expected.
  */
-function sessionOf(file: string): Session | null {
+function writtenIn(file: string): Written | null {
   let data: unknown;
   try {
     data = JSON.parse(readFileSync(file, "utf8"));
@@ -71,16 +78,35 @@ function sessionOf(file: string): Session | null {
   }
 
   if (typeof cwd !== "string" || !isAbsolute(cwd)) return null;
-  if (typeof startedAt !== "number" || !alive(pid)) return null;
+  if (typeof startedAt !== "number") return null;
   const remote = typeof bridgeSessionId === "string" ? bridgeSessionId : "";
 
   return {
-    cwd: realFolder(cwd),
-    name: typeof name === "string" ? name : "",
-    remoteId: REMOTE_ID.test(remote) ? remote : null,
-    waiting: status === "waiting",
-    startedAt,
+    pid,
+    procStart: data.procStart,
+    session: {
+      cwd: realFolder(cwd),
+      name: typeof name === "string" ? name : "",
+      remoteId: REMOTE_ID.test(remote) ? remote : null,
+      waiting: status === "waiting",
+      startedAt,
+    },
   };
+}
+
+/**
+ * Whether the process of a session is still there.
+ * @param written - What its file says.
+ * @param processes - Those there are, by id.
+ * @returns False if another process has its pid now.
+ */
+function isAlive(
+  written: Written,
+  processes: ReadonlyMap<number, Process>,
+): boolean {
+  const found = processes.get(written.pid);
+
+  return found !== undefined && isSameProcess(found, written.procStart);
 }
 
 /**
@@ -97,7 +123,13 @@ export function readSessions(folder: string): Session[] {
     return [];
   }
 
-  return files
+  const written = files
     .filter((file) => file.endsWith(".json"))
-    .flatMap((file) => sessionOf(join(folder, file)) ?? []);
+    .flatMap((file) => writtenIn(join(folder, file)) ?? []);
+
+  const processes = findProcesses(written.map(({ pid }) => pid));
+
+  return written
+    .filter((one) => isAlive(one, processes))
+    .map(({ session }) => session);
 }

@@ -5,9 +5,10 @@
  */
 import { randomUUID } from "node:crypto";
 import {
-  chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -51,6 +52,12 @@ const LIMITS = { timeoutMs: 120_000, maxBytes: 4_000_000 };
 
 /** Only the user's. */
 const OWN_FOLDER = 0o700;
+
+/** The permissions that let others write. */
+const OTHERS_WRITE = 0o022;
+
+/** The name of an install that is not finished, or that was put aside. */
+const TEMPORARY = /^\.\d.*-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 
 /** The settings of bun beside each install: they replace those of any project. */
 const BUN_SETTINGS = "bunfig.toml";
@@ -127,13 +134,69 @@ function cliOf(folder: string): string {
 }
 
 /**
- * Whether an install is whole.
+ * A name for something that is not an install yet, beside the installs.
+ * @param cache - The folder with them.
+ * @param version - What it is of.
+ * @returns A path nobody else uses.
+ */
+function temporaryIn(cache: string, version: string): string {
+  return join(cache, `.${version}-${randomUUID()}`);
+}
+
+/**
+ * Whether a folder is a real one that only the user can write in.
+ * @param folder - Its path. A link is not one, wherever it leads.
+ * @returns False if it is not there either.
+ */
+function isOwnFolder(folder: string): boolean {
+  const stat = lstatSync(folder, { throwIfNoEntry: false });
+
+  return (
+    stat !== undefined &&
+    stat.isDirectory() &&
+    stat.uid === process.getuid?.() &&
+    (stat.mode & OTHERS_WRITE) === 0
+  );
+}
+
+/**
+ * Makes the folder of the installs if it is not there.
+ * @param cache - Its path.
+ * @returns Whether it and the one it is in are only the user's.
+ */
+function isSafeCache(cache: string): boolean {
+  try {
+    mkdirSync(cache, { recursive: true, mode: OWN_FOLDER });
+
+    return isOwnFolder(dirname(cache)) && isOwnFolder(cache);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Deletes what installs that were interrupted left. One going on is never that old.
+ * @param cache - The folder with the installs.
+ */
+function deleteLeftovers(cache: string): void {
+  for (const name of readdirSync(cache).filter((one) => TEMPORARY.test(one))) {
+    const path = join(cache, name);
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (stat !== undefined && Date.now() - stat.mtimeMs > LIMITS.timeoutMs) {
+      rmSync(path, { recursive: true, force: true });
+    }
+  }
+}
+
+/**
+ * Whether an install is whole and nobody else could have changed it.
  * @param folder - The install.
  * @param version - The version it should have.
  * @returns True if so.
  */
 function isInstalled(folder: string, version: string): boolean {
   try {
+    if (!isOwnFolder(folder)) return false;
     const file = join(folder, "node_modules", PACKAGE, "package.json");
     const data: unknown = JSON.parse(readFileSync(file, "utf8"));
 
@@ -155,12 +218,13 @@ interface Installer {
  * What installs a version in the folder it runs in.
  * @param version - An exact version.
  * @param programs - How to find programs.
- * @returns npm or, without it, bun; null without either.
+ * @returns Under bun, that same one. Under node, npm or, without it, bun; null without either.
  */
 function installerOf(version: string, programs: Programs): Installer | null {
   const wanted = `${PACKAGE}@${version}`;
   const common = ["--ignore-scripts", `--registry=${REGISTRY}`];
-  const npm = programs.find("npm");
+  const { find, runtime } = programs;
+  const npm = runtime.isBun ? null : find("npm");
   if (npm !== null) {
     return {
       file: npm,
@@ -177,7 +241,7 @@ function installerOf(version: string, programs: Programs): Installer | null {
     };
   }
 
-  const bun = programs.find("bun");
+  const bun = runtime.isBun ? runtime.file : find("bun");
 
   return bun === null
     ? null
@@ -186,7 +250,7 @@ function installerOf(version: string, programs: Programs): Installer | null {
 
 /**
  * Puts a finished install in its place. Another process may have put its own there first,
- * and that one stays; a broken one is replaced.
+ * and that one stays; a broken one is put aside and looked at again before it is deleted.
  * @param temporary - The finished one, in the same folder.
  * @param folder - Its place.
  * @param version - What its package.json has to say.
@@ -194,11 +258,18 @@ function installerOf(version: string, programs: Programs): Installer | null {
  */
 function putInPlace(temporary: string, folder: string, version: string): void {
   if (isInstalled(folder, version)) return;
-  rmSync(folder, { recursive: true, force: true });
+  const aside = temporaryIn(dirname(folder), version);
+  if (lstatSync(folder, { throwIfNoEntry: false }) !== undefined) {
+    renameSync(folder, aside);
+  }
+
   try {
-    renameSync(temporary, folder);
+    // NOTE: another process may have finished between looking and putting it aside.
+    renameSync(isInstalled(aside, version) ? aside : temporary, folder);
   } catch (error) {
     if (!isInstalled(folder, version)) throw error;
+  } finally {
+    rmSync(aside, { recursive: true, force: true });
   }
 }
 
@@ -217,12 +288,10 @@ async function install(
   installer: Installer,
   programs: Programs,
 ): Promise<boolean> {
-  const cache = dirname(folder);
-  const temporary = join(cache, `.${version}-${randomUUID()}`);
+  const temporary = temporaryIn(dirname(folder), version);
 
   try {
-    mkdirSync(temporary, { recursive: true, mode: OWN_FOLDER });
-    chmodSync(cache, OWN_FOLDER);
+    mkdirSync(temporary, { mode: OWN_FOLDER });
     writeFileSync(join(temporary, "package.json"), '{ "private": true }\n');
     writeFileSync(
       join(temporary, ".npmrc"),
@@ -233,17 +302,13 @@ async function install(
       `[install]\nregistry = "${REGISTRY}"\n\n[install.scopes]\n"${SCOPE}" = "${REGISTRY}"\n`,
     );
 
-    const { env } = programs;
-    // NOTE: npm is a script that looks for `node`.
-    const folders = [installer.file, programs.find("node")].flatMap((file) =>
-      file === null ? [] : [dirname(file)],
-    );
-
+    const { env, runtime } = programs;
     const { code } = await run(installer.file, installer.args, {
       cwd: temporary,
       env: {
         ...env,
-        PATH: [env.PATH, ...folders].filter(Boolean).join(delimiter),
+        // NOTE: npm is a script that looks for `node`, and has to find the one of the panel.
+        PATH: [dirname(runtime.file), env.PATH].filter(Boolean).join(delimiter),
       },
       ...LIMITS,
     });
@@ -276,13 +341,12 @@ export async function issueFlow(
   if ("problem" in pinned) return pinned;
   const { version } = pinned;
 
-  const node = programs.find("node");
-  const file = node ?? programs.find("bun");
-  if (file === null) {
-    return { problem: messages.repos.noProgram(repo, "node") };
-  }
+  const { env, runtime } = programs;
+  const cache = cacheFolder(env);
+  if (!isSafeCache(cache)) return { problem: messages.repos.unsafeCache(repo) };
+  deleteLeftovers(cache);
 
-  const folder = join(cacheFolder(programs.env), version);
+  const folder = join(cache, version);
   if (!isInstalled(folder, version)) {
     const installer = installerOf(version, programs);
     if (installer === null) {
@@ -303,14 +367,9 @@ export async function issueFlow(
   const cli = cliOf(folder);
 
   // NOTE: bun would also load the `bunfig.toml` and the `.env` of the checkout.
-  return node === null
-    ? {
-        file,
-        args: [
-          `--config=${join(folder, BUN_SETTINGS)}`,
-          "--env-file=/dev/null",
-          cli,
-        ],
-      }
-    : { file, args: [cli] };
+  const args = runtime.isBun
+    ? [`--config=${join(folder, BUN_SETTINGS)}`, "--env-file=/dev/null", cli]
+    : [cli];
+
+  return { file: runtime.file, args };
 }
