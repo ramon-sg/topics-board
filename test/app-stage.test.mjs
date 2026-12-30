@@ -160,7 +160,7 @@ test("the same trouble is not loaded again, and the count clears", () => {
   const s = stage({ isUp: true });
   s.pass(100);
   s.stage.navigated(`${PANEL}widgets`);
-  s.stage.waiting([{ repo: "acme/widgets", count: 3 }]);
+  s.stage.waiting([{ repo: "acme/widgets", count: 3 }], null);
   assert.equal(s.badge, 3);
   s.stop();
   s.pass(20_000);
@@ -284,13 +284,32 @@ test("from anywhere, once the panel is well the window ends on it", () => {
 test("the Dock counts only the repo that is seen", () => {
   const s = stage({ isUp: true });
   s.pass(100);
-  s.stage.waiting([
-    { repo: "acme/widgets", count: 3 },
-    { repo: "acme/shop", count: 1 },
-  ]);
+  s.stage.waiting(
+    [
+      { repo: "acme/widgets", count: 3 },
+      { repo: "acme/shop", count: 1 },
+    ],
+    null,
+  );
   assert.equal(s.badge, 0);
   s.stage.navigated(`${PANEL}shop`);
   assert.equal(s.badge, 1);
   s.stage.navigated(`${PANEL}widgets`);
   assert.equal(s.badge, 3);
+});
+
+test("opening the panel from another repo takes the window there, and nothing else does", () => {
+  const s = stage({ isUp: true });
+  s.pass(100);
+  const all = [
+    { repo: "acme/widgets", count: 3 },
+    { repo: "acme/shop", count: 1 },
+  ];
+  s.stage.waiting(all, "acme/widgets");
+  s.stage.navigated(`${PANEL}widgets`);
+  s.stage.waiting(all, "acme/widgets");
+  assert.equal(s.shown, PANEL);
+  s.stage.waiting(all, "acme/shop");
+  s.pass(100);
+  assert.equal(s.shown, `${PANEL}shop`);
 });

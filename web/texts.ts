@@ -73,9 +73,6 @@ export const texts = {
     "Todavía no hay temas. Escríbelos en un repo con la skill topics, o suma uno que ya los tenga con issue-flow topics register.",
   unreadTopics: "Cuando se pueda leer este repo, sus temas aparecen aquí.",
   repos: {
-    pick: "Elige un repo",
-    change: (name: string): string => `${name}, cambiar de repo`,
-    wait: "Espera a que termine lo que está en curso.",
     missing: "Este repo no está en el panel",
     missingHelp: "Para sumarlo, corre `npx agent-kitchen apply` en ese repo.",
   },

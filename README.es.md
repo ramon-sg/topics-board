@@ -22,18 +22,73 @@ El panel y sus mensajes están en español. Corre en tu computador: no hay cuent
 - **Repos preparados con [`agent-kitchen`](https://github.com/ramon-sg/agent-kitchen)** (`npx agent-kitchen apply`), con `issue-flow` 0.10.0 o posterior. La ficha de Decisiones necesita 0.11.0.
 - **Opcional:** [cmux](https://cmux.com), para abrir cada tema en su propio espacio, y [Tailscale](https://tailscale.com), para usar el panel desde el teléfono.
 
-## Abrirlo una vez
+## Empezar
+
+Lo más simple es correr `npx agent-kitchen apply` en tu repo. Lo prepara para los temas, lo suma al panel y agrega estos comandos a su `package.json`:
+
+| Comando                  | Qué hace                                                    |
+| ------------------------ | ----------------------------------------------------------- |
+| `board:start`            | Abre el panel en esa terminal. Se cierra con Ctrl-C         |
+| `board:start:background` | Lo deja en segundo plano, y arranca con la sesión de tu Mac |
+| `board:stop`             | Detiene el que está en segundo plano, y ya no arranca solo  |
+| `board:status`           | Dice cómo va el que está en segundo plano                   |
+
+Córrelos con el gestor de tu repo, por ejemplo `npm run board:start` o `bun run board:start`. Te da la dirección del panel de ese repo.
+
+Sin `package.json`, los mismos comandos son `npx topics-board serve`, `service install`, `service remove` y `service status`.
+
+## Cómo funciona
+
+**Cada repo tiene su panel.** `acme/widgets` está en `http://127.0.0.1:4790/widgets` y muestra solo sus grupos, sus temas y sus avisos. Los errores de otro repo no aparecen ahí. Un tema de ese repo que se trabaja en otro sí aparece, porque el plan es suyo.
+
+**Por dentro es un solo programa.** En tu Mac corre un programa, y sirve una página por cada repo donde corriste `apply`:
+
+```text
+                         ┌─ /widgets   el panel de acme/widgets
+topics-board, un puerto ─┤
+                         └─ /shop      el panel de acme/shop
+```
+
+Es uno solo por tres razones:
+
+- La dirección del iPhone no cambia, porque el puerto es siempre el mismo.
+- El límite de temas a la vez es de tu Mac, no de cada repo: los agentes comparten el mismo computador.
+- No queda un programa en segundo plano por cada repo.
+
+**Qué significa eso al usarlo:**
+
+- Si corres `board:start` en un repo y el panel ya está abierto por otro, no se abre uno más: te dice que ya está abierto y te da la dirección de este repo.
+- Si lo abriste en una terminal, al cerrarla se cierra para todos los repos. Para que no dependa de una terminal, usa `board:start:background`.
+- `board:stop` también lo detiene para todos.
+- La dirección sin repo (`http://127.0.0.1:4790`) y la app del Mac muestran el último repo donde corriste `board:start` o `board:start:background`. Para ver otro en la app, corre `board:start` en ese repo.
+- Si dos repos se llaman igual, el primero de los ajustes queda en `/shop` y el otro en `/dueño/shop`.
+
+**De dónde sale lo que muestra.** Los temas y grupos están en `docs/topics/` de cada repo. El panel los lee con el `issue-flow` de ese repo, mira sus issues y PR en GitHub, y busca en tu Mac los worktrees y las sesiones de Claude. No guarda una copia: si cierras el panel, no se pierde nada.
+
+**Las columnas:**
+
+| Columna     | Qué tiene                                                                                    |
+| ----------- | -------------------------------------------------------------------------------------------- |
+| Te toca     | Lo que te espera: un PR listo para tu OK, un agente que se detuvo o un tema que falta cerrar |
+| Trabajando  | Lo que un agente está haciendo                                                               |
+| Por empezar | Los temas libres, que no esperan a otro                                                      |
+
+**Los botones:**
+
+- **Empezar** abre una terminal con Claude trabajando en ese tema, si queda un lugar libre.
+- **Decisiones** muestra lo que el agente decidió por su cuenta, primero lo de más riesgo.
+- **Cerrar** borra el worktree de un tema terminado, después de [estas revisiones](#cerrar-un-tema).
+
+El merge lo haces tú en GitHub: el panel no lo hace.
+
+## Sin agent-kitchen
 
 ```sh
 npm i -g topics-board
 topics-board serve
 ```
 
-Abre <http://127.0.0.1:4790>. Se cierra con Ctrl-C. Si lo corres dentro de un repo del panel, te da la dirección de ese repo. `serve --port 5000` usa otro puerto, solo esa vez.
-
-Cada repo tiene su propia dirección, con solo sus temas y sus avisos: `acme/widgets` está en <http://127.0.0.1:4790/widgets>. Un tema de ese repo que se trabaja en otro también aparece ahí. Si hay varios repos, tocas el nombre de arriba para cambiar; <http://127.0.0.1:4790> abre el último que viste. Lo que comparten es el programa y el límite de temas a la vez en ese Mac.
-
-El panel conoce los repos que están en `board.json`. `npx agent-kitchen apply` suma el repo donde lo corres. Para hacerlo a mano, corre esto en su checkout, con la versión de `issue-flow` de ese repo:
+`serve --port 5000` usa otro puerto, solo esa vez. El panel conoce los repos que están en `board.json`. Para sumar uno a mano, corre esto en su checkout, con la versión de `issue-flow` de ese repo:
 
 ```sh
 npx @ramon-sg/issue-flow@0.10.0 topics setup      # una vez por repo: lo deja listo para los temas
@@ -76,7 +131,7 @@ topics-board app install   # la arma y la deja en ~/Applications
 topics-board app remove    # la borra, con sus datos
 ```
 
-«Topics Board» es una ventana pequeña con el mismo panel, que abre el último repo que viste. En el Dock muestra cuántos temas de ese repo te esperan. No reemplaza al panel: necesita `serve` o `service install`.
+«Topics Board» es una ventana pequeña con el mismo panel, que abre el último repo donde corriste `board:start`. En el Dock muestra cuántos temas de ese repo te esperan. No reemplaza al panel: necesita `serve` o `service install`.
 
 - **Tamaño:** descarga unos 120 MB y ocupa unos 250 MB. Armarla necesita 2 GB libres, macOS 13 o posterior, y Node 22.12 o posterior con npm, aunque uses Bun.
 - **El botón rojo la oculta**; ⌘Q la cierra. Ciérrala antes de instalarla de nuevo o de quitarla.
@@ -105,6 +160,7 @@ Están en `~/.config/agent-kitchen/board.json` en cada equipo (o bajo `XDG_CONFI
 | `terminal`            | `cmux`, `default` (la del Mac) o `auto`: cmux si responde y, si no, la del Mac | En el panel                                     |
 | `port`                | De 1024 a 65535                                                                | A mano, [como arriba](#dejarlo-siempre-abierto) |
 | `tailscale`           | Si está publicado para tu teléfono                                             | `link` y `link --off`                           |
+| `current`             | El último repo donde se abrió el panel                                         | `board:start` en otro repo                      |
 | `startAtLogin`        | Si arranca con tu sesión                                                       | `service install` y `remove`                    |
 | `repos.*.path`        | Dónde está el repo                                                             | `issue-flow topics register`                    |
 | `repos.*.permissions` | Cuánto puede hacer Claude ahí sin preguntar: `auto` o `free`                   | Solo a mano                                     |

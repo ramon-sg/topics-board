@@ -173,29 +173,9 @@ h1 {
 }
 
 .repo {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 0;
-  padding: 0;
-  background: none;
   color: var(--on);
   font: 600 19px/1.2 var(--title);
   overflow-wrap: anywhere;
-  text-align: start;
-}
-
-button.repo {
-  min-height: 44px;
-}
-
-.repo svg {
-  flex: none;
-  width: 20px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2.2;
-  stroke-linecap: round;
 }
 
 .top p {

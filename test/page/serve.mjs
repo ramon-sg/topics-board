@@ -78,6 +78,7 @@ function stateNow() {
     ),
     repoProblems: {},
     names: repos.map(({ repo }) => repo),
+    current: null,
   };
 
   return {
@@ -95,6 +96,7 @@ function stateNow() {
     settings,
     settingsProblem: null,
     names: config.names,
+    current: null,
     version,
     repos: repos.map(({ repo, problem }, index) => ({
       repo,

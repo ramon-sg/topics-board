@@ -153,8 +153,12 @@ Opciones:
       `Ya no está ${file}, con lo que corre el panel; quizás lo quitó una actualización. El panel se cierra para abrirse con el nuevo. Si no vuelve solo, ábrelo otra vez.`,
     listening: (url: string): string =>
       `Panel en ${url}\nPara cerrarlo: Ctrl-C.`,
+    alreadyOpen: (url: string): string =>
+      `El panel ya está abierto: ${url}\nEs el mismo para todos tus repos. Si lo abriste en otra terminal, se cierra con ella.`,
+    notAdded:
+      "Este repo no está en el panel. Súmalo con npx agent-kitchen apply.",
     portBusy: (port: number): string =>
-      `El puerto ${port} está ocupado. Si el panel ya está abierto, úsalo en http://127.0.0.1:${port}, o ciérralo primero: si quedó en segundo plano, con topics-board service remove. Si es otro programa, ciérralo o cambia «port» en board.json.`,
+      `El puerto ${port} está ocupado por otro programa. Ciérralo o cambia «port» en board.json.`,
     noListen: (port: number, code: string): string =>
       `No se pudo abrir el panel en el puerto ${port} (${code}). Cambia «port» en board.json.`,
     incomplete: (file: string): string =>
@@ -330,8 +334,8 @@ ${
 ${said}
 Más`
 } en ${log}`,
-    installed: (version: string, url: string): string =>
-      `Listo: topics-board ${version} arranca con tu sesión y ya responde en ${url}`,
+    installed: (version: string, port: number, page: string): string =>
+      `Listo: topics-board ${version} arranca con tu sesión y ya responde en http://127.0.0.1:${port}${page}`,
     versioned: (names: string[]): string =>
       `Solo se encontró en una carpeta de su versión: ${names.join(", ")}. Si lo actualizas, corre otra vez topics-board service install.`,
     missing: (names: string[]): string =>

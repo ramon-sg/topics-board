@@ -38,6 +38,7 @@ import {
 import { Launchctl, ServiceError, type Loaded } from "./launchctl.js";
 import { tryLock } from "./lock.js";
 import { messages } from "./messages.js";
+import { pageHere } from "./opened-from.js";
 import type { Output } from "./output.js";
 import { programsOf, type Programs } from "./programs.js";
 import { clearOldPorts } from "./old-ports.js";
@@ -243,7 +244,7 @@ class Service {
       },
     );
 
-    say(texts.installed(copy.version, `http://127.0.0.1:${port}`));
+    say(texts.installed(copy.version, port, await pageHere(agentEnv)));
     if (isEdited) warn(texts.edited(this.#plist));
     if (isVersioned(runtime)) versioned.unshift(runtime);
     if (versioned.length > 0) warn(texts.versioned(versioned));

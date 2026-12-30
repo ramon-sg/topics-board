@@ -103,7 +103,7 @@ class Panel {
     this.#watch = new Watch(() => readConfig(process.env).port, {
       up: (port) => this.#stage.up(port),
       down: (trouble) => this.#stage.down(trouble),
-      waiting: (all) => this.#stage.waiting(all),
+      waiting: (all, current) => this.#stage.waiting(all, current),
     });
 
     this.#stage = new Stage({

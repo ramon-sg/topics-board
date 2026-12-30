@@ -210,7 +210,7 @@ test("with Tailscale down the panel works, and is published when it starts", asy
   await until(async () => (await board()).link === link, 15_000);
   const settings = renderSheet(
     { kind: "settings", slots: 1 },
-    { board: await board(), repos: [], offline: false },
+    { board: await board(), offline: false },
   );
   assert.ok(settings.text.includes(link));
   const ended = new Promise((done) => child.on("close", done));
@@ -219,35 +219,58 @@ test("with Tailscale down the panel works, and is published when it starts", asy
   assert.ok(t.serve().TCP[port].HTTP);
 });
 
-test("started inside a repo of the panel, it says the address of that repo", async (context) => {
+test("each repo gets its own address: the first opens the panel and the next finds it open", async (context) => {
   const s = mac(context);
   s.script("tailscale", "exit 1");
   const home = join(s.tmp, "home");
-  const checkout = join(s.tmp, "shop");
-  const folder = join(home, ".config", "agent-kitchen");
-  for (const path of [folder, join(checkout, "src")]) {
-    mkdirSync(path, { recursive: true });
+  const file = join(home, ".config", "agent-kitchen", "board.json");
+  const other = createServer();
+  await new Promise((done) => other.listen(0, "127.0.0.1", done));
+  const { port } = other.address();
+  await new Promise((done) => other.close(done));
+  mkdirSync(dirname(file), { recursive: true });
+  for (const name of ["shop", "site", "new"]) {
+    mkdirSync(join(s.tmp, name, "docs", "topics"), { recursive: true });
   }
 
-  writeFileSync(
-    join(folder, "board.json"),
-    JSON.stringify({ repos: { "acme/shop": { path: checkout } } }),
+  const repos = Object.fromEntries(
+    ["shop", "site"].map((name) => [
+      `acme/${name}`,
+      { path: join(s.tmp, name) },
+    ]),
   );
-  const main = join(s.tmp, "main.mjs");
-  writeFileSync(
-    main,
-    `import { serve } from ${JSON.stringify(join(ROOT, "dist/serve.js"))};
-process.exit(await serve(process.env, 0, "9.9.9"));`,
+  writeFileSync(file, JSON.stringify({ port, repos }));
+  const open = (cwd) => {
+    const child = spawn(
+      process.execPath,
+      [join(ROOT, "dist/cli.js"), "serve"],
+      { cwd, env: { HOME: home, PATH: `${s.bin}:/usr/bin:/bin` } },
+    );
+    const run = { child, out: "", err: "" };
+    context.after(() => child.kill("SIGKILL"));
+    child.stdout.on("data", (chunk) => (run.out += chunk));
+    child.stderr.on("data", (chunk) => (run.err += chunk));
+    run.end = new Promise((done) => child.on("close", done));
+    return run;
+  };
+  const current = () => JSON.parse(readFileSync(file, "utf8")).current;
+
+  const first = open(join(s.tmp, "shop", "docs"));
+  await until(async () => first.out.includes("Ctrl-C"), 10_000);
+  assert.ok(first.out.startsWith(`Panel en http://127.0.0.1:${port}/shop\n`));
+  assert.equal(current(), "acme/shop");
+
+  const second = open(join(s.tmp, "site"));
+  assert.equal(await second.end, 0);
+  assert.ok(
+    second.out.includes(`ya está abierto: http://127.0.0.1:${port}/site`),
   );
-  const child = spawn(process.execPath, [main], {
-    cwd: join(checkout, "src"),
-    env: { HOME: home, PATH: `${s.bin}:/usr/bin:/bin` },
-  });
-  context.after(() => child.kill("SIGKILL"));
-  let out = "";
-  child.stdout.on("data", (chunk) => (out += chunk));
-  await until(async () => out.includes("Ctrl-C"), 10_000);
-  assert.match(out, /^Panel en http:\/\/127\.0\.0\.1:\d+\/shop\n/u);
+  assert.equal(current(), "acme/site");
+
+  const unknown = open(join(s.tmp, "new"));
+  assert.equal(await unknown.end, 0);
+  assert.match(unknown.err, /no está en el panel.*agent-kitchen apply/u);
+  assert.equal(current(), "acme/site");
 });
 
 test("when an upgrade removes its runtime the panel ends, to be started again", async (context) => {

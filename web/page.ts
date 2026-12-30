@@ -15,6 +15,7 @@ import {
   type Trouble,
 } from "./render.js";
 import { html } from "./html.js";
+import { nameOfRepo } from "../src/address.js";
 import { renderMissing } from "./repos.js";
 import { renderSheet } from "./sheets.js";
 import {
@@ -22,7 +23,6 @@ import {
   chosenGroup,
   COLUMNS,
   isNewer,
-  repoLinks,
   sectionCards,
   seenRepo,
   TABS,
@@ -41,9 +41,6 @@ import { placeToast, say, tell } from "./toast.js";
 
 /** Where the chosen group of each repo is kept: the address of the repo goes after. */
 const GROUP_KEY = "topics-board.group:";
-
-/** Where the last repo that was seen is kept. */
-const REPO_KEY = "topics-board.repo";
 
 /** The section seen first. */
 const FIRST_TAB = "yours";
@@ -177,7 +174,6 @@ export class Page {
     return {
       board,
       repo,
-      repos: repoLinks(whole),
       now,
       group: chosenGroup(board, this.group),
       filter: this.filter,
@@ -203,7 +199,7 @@ export class Page {
     }
 
     this.board = board;
-    const way = wayOut(location.pathname, board, saved(REPO_KEY));
+    const way = wayOut(location.pathname, board);
     if (way !== null) {
       // NOTE: another load, and not only another address: the icon of the phone is made from it.
       location.replace(way);
@@ -212,7 +208,6 @@ export class Page {
     }
 
     this.repo = seenRepo(location.pathname, board);
-    if (this.repo !== null) keep(REPO_KEY, this.repo);
     this.onBoard();
     this.draw();
   }
@@ -256,7 +251,7 @@ export class Page {
       return;
     }
 
-    const isMissing = view.repo === null && view.repos.length > 0;
+    const isMissing = view.repo === null && view.board.names.length > 0;
     part("missing").hidden = !isMissing;
     if (isMissing) {
       part("main").hidden = true;
@@ -264,7 +259,7 @@ export class Page {
       document.title = texts.title;
       if (this.dialog.open) this.close();
       patch(part("top"), html`<h1>${texts.repos.missing}</h1>`);
-      patch(part("missing"), renderMissing(view));
+      patch(part("missing"), renderMissing());
 
       return;
     }
@@ -272,8 +267,7 @@ export class Page {
     document.body.dataset.tab = this.tab;
     document.body.toggleAttribute("data-empty", view.board.cards.length === 0);
     const { length } = sectionCards(view, FIRST_TAB);
-    const own = view.repos.find(({ repo }) => repo === view.repo);
-    const title = own?.name ?? texts.title;
+    const title = view.repo === null ? texts.title : nameOfRepo(view.repo);
     document.title = length === 0 ? title : `(${length}) ${title}`;
     patch(part("top"), renderTop(view));
     patch(part("notices"), renderNotices(view));

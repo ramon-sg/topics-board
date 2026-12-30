@@ -37,6 +37,7 @@ const DEFAULTS = {
   repos: {},
   repoProblems: {},
   names: [],
+  current: null,
 };
 
 function sandbox(context) {
@@ -143,6 +144,7 @@ describe("readConfig", () => {
       },
       repoProblems: {},
       names: ["acme/widgets", "acme/gadgets", "acme/home"],
+      current: null,
     });
     assert.equal(readFileSync(s.file, "utf8"), text);
   });
@@ -491,4 +493,16 @@ test("the names keep the order of the file, also of what cannot be used, but not
   assert.deepEqual(config.names, ["acme/shop", "leo/shop"]);
   assert.deepEqual(Object.keys(config.repos), ["leo/shop"]);
   assert.match(config.repoProblems.widgets, /acme\/widgets/u);
+});
+
+test("the repo it was opened from is kept, and one that is not there any more is not used", async (context) => {
+  const s = sandbox(context);
+  s.write({ repos: { "acme/shop": { path: "/srv/shop" } }, current: 3 });
+  assert.equal(readConfig(s.env).current, null);
+  assert.equal(
+    (await updateConfig(s.env, { current: "acme/shop" })).current,
+    "acme/shop",
+  );
+  s.write({ repos: {}, current: "acme/shop" });
+  assert.equal(readConfig(s.env).current, null);
 });

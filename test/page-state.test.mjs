@@ -284,11 +284,10 @@ test("the page of a repo has only what is of its topics", () => {
   );
 });
 
-test("without a repo in the address it goes to the last one, or to the first", () => {
-  const some = { names: ["acme/widgets", "acme/shop"] };
-  assert.equal(wayOut("/", some, null), "/widgets");
-  assert.equal(wayOut("/", some, "acme/shop"), "/shop");
-  assert.equal(wayOut("/", some, "acme/gone"), "/widgets");
-  assert.equal(wayOut("/shop", some, "acme/widgets"), null);
-  assert.equal(wayOut("/", { names: [] }, null), null);
+test("without a repo in the address it goes to the one it was opened from, or to the first", () => {
+  const names = ["acme/widgets", "acme/shop"];
+  assert.equal(wayOut("/", { names, current: null }), "/widgets");
+  assert.equal(wayOut("/", { names, current: "acme/shop" }), "/shop");
+  assert.equal(wayOut("/shop", { names, current: "acme/widgets" }), null);
+  assert.equal(wayOut("/", { names: [], current: null }), null);
 });

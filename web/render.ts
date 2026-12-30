@@ -1,7 +1,7 @@
 /** @file The page, from the data to HTML. Everything here is pure and escapes through `html`. */
 import type { BoardConcession, BoardStub, Card } from "../src/board.js";
 import { html, withCode, type Html } from "./html.js";
-import { ARROW, renderRepo } from "./repos.js";
+import { renderRepo } from "./repos.js";
 import {
   cardsOf,
   closableKeys,
@@ -18,6 +18,11 @@ import {
 } from "./state.js";
 import { texts } from "./texts.js";
 import { button, renderTicket, shortRepo, statusOf } from "./topic.js";
+
+/** The arrow of what opens a sheet to choose. */
+const ARROW = html`<svg viewBox="0 0 24 24" aria-hidden="true">
+  <path d="m6 9 6 6 6-6" />
+</svg>`;
 
 /** How many things half done are shown at first. */
 const FIRST_HALVES = 3;
@@ -155,7 +160,7 @@ export function renderTop(view: View): Html {
 
   const none = isFirstRead(view) ? loading : nothing;
 
-  return html`${renderRepo(view)}
+  return html`${renderRepo(view.repo)}
     <h1>${length === 0 ? none : waiting(length)}</h1>
     <p>${slots(used, total)}</p>`;
 }

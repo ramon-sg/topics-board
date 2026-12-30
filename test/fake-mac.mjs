@@ -135,6 +135,7 @@ const CONFIG = {
 export const config = (more = {}) => ({
   ...CONFIG,
   names: Object.keys(more.repos ?? {}),
+  current: null,
   ...more,
 });
 

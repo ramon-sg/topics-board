@@ -18,8 +18,11 @@ export interface WatchEvents {
   up: (port: number) => void;
   /** It does not. Told again on each try. */
   down: (trouble: Trouble) => void;
-  /** How many topics wait for the person in each repo, in the order of the settings. */
-  waiting: (all: Waiting[]) => void;
+  /**
+   * How many topics wait for the person in each repo, in the order of the settings, and the
+   * repo the panel was last opened from.
+   */
+  waiting: (all: Waiting[], current: string | null) => void;
 }
 
 /** How long things are waited for, in milliseconds. */
@@ -60,20 +63,29 @@ const PATIENCE = 4;
 /**
  * Counts the topics that wait for the person.
  * @param text - The board, as it came.
- * @returns How many in each repo; null if it is not a board.
+ * @returns How many in each repo, and the one the panel was opened from; null if it is not a
+ *   board.
  */
-function waitingIn(text: string): Waiting[] | null {
+function waitingIn(
+  text: string,
+): { waiting: Waiting[]; current: string | null } | null {
   try {
-    const { cards, names } = JSON.parse(text) as Record<string, unknown>;
+    const { cards, names, current } = JSON.parse(text) as Record<
+      string,
+      unknown
+    >;
+
     if (!Array.isArray(cards) || !Array.isArray(names)) return null;
     const yours = cards.filter(
       (card: { section?: unknown } | null) => card?.section === "yours",
     ) as Array<{ mainRepo?: unknown }>;
 
-    return names.map((repo: string) => ({
+    const waiting = names.map((repo: string) => ({
       repo,
       count: yours.filter(({ mainRepo }) => mainRepo === repo).length,
     }));
+
+    return { waiting, current: typeof current === "string" ? current : null };
   } catch {
     return null;
   }
@@ -260,7 +272,7 @@ export class Watch {
           this.#read(response, turn);
         } else {
           // NOTE: nobody tells how many wait now, and an old number would be wrong.
-          this.#events.waiting([]);
+          this.#events.waiting([], null);
           end(busyMs);
         }
       },
@@ -286,7 +298,7 @@ export class Watch {
       if (pending.length > MAX_LENGTH) response.destroy();
       const board = notices.map(boardOf).findLast((one) => one !== null);
       const all = board === undefined ? null : waitingIn(board ?? "");
-      if (all !== null) this.#events.waiting(all);
+      if (all !== null) this.#events.waiting(all.waiting, all.current);
     });
   }
 }

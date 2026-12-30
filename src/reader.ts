@@ -55,6 +55,8 @@ export interface State extends Board {
   repos: StateRepo[];
   /** Every repo of the settings in their order, also those that cannot be used. */
   names: string[];
+  /** The repo the panel was last opened from; null if it is not known. */
+  current: string | null;
 }
 
 /** How long things are waited for, in milliseconds. */
@@ -188,13 +190,20 @@ export class Reader {
       this.#doneAt !== null || (this.#isSlow && this.#repos.size > 0);
 
     if (config === null || !hasSome) return null;
-    const { repos, repoProblems: _problems, names, ...settings } = config;
+    const {
+      repos,
+      repoProblems: _problems,
+      names,
+      current,
+      ...settings
+    } = config;
 
     return {
       ...buildBoard(this.#input(config)),
       refreshing: this.#isSlow,
       settings,
       names,
+      current,
       settingsProblem: this.#settingsProblem,
       link: this.#sources.link(),
       version: this.#sources.version,

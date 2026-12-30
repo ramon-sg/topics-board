@@ -16,7 +16,6 @@ import {
 } from "../dist/web/render.js";
 import { renderMissing } from "../dist/web/repos.js";
 import { renderSheet } from "../dist/web/sheets.js";
-import { repoLinks } from "../dist/web/state.js";
 import { config, input, pr, topic } from "./fake-mac.mjs";
 
 const ATTACK = `<img src=x onerror="alert('1')">`;
@@ -41,6 +40,7 @@ const boardOf = (topics, more = {}) => {
     link: null,
     version: "1.0.0",
     names: ["acme/widgets"],
+    current: null,
     repos: [
       {
         repo: "acme/widgets",
@@ -59,7 +59,6 @@ const flat = ({ text }) =>
 const viewOf = (board, more = {}) => ({
   board,
   repo: "acme/widgets",
-  repos: repoLinks(board),
   now: NOW,
   group: null,
   filter: "all",
@@ -580,31 +579,18 @@ test("without connection it says from when is what is shown", () => {
   assert.equal(flat(renderOffline(null, NOW)), "");
 });
 
-test("with one repo its name is only told; with more, it is the way to another", () => {
+test("the page has the name of its repo and nothing of the others", () => {
   const board = boardOf([ready()]);
-  const one = flat(renderTop(viewOf(board)));
-  assert.match(one, /<span class="repo">widgets<\/span>/u);
-  assert.doesNotMatch(one, /data-do="repos"/u);
-
   const other = { ...board.repos[0], repo: "acme/shop" };
   const view = viewOf({
     ...board,
     repos: [...board.repos, other],
     names: ["acme/widgets", "acme/shop"],
   });
-  assert.match(flat(renderTop(view)), /data-do="repos"[^>]*>widgets</u);
-  const text = flat(renderSheet({ kind: "repos" }, view));
-  assert.match(
-    text,
-    /data-on="\/widgets" aria-pressed="true"><strong>widgets<\/strong><span>1 te espera/u,
-  );
-  assert.match(
-    text,
-    /data-on="\/shop" aria-pressed="false"><strong>shop<\/strong><span>Nada te espera/u,
-  );
-  const missing = flat(renderMissing({ ...view, repo: null }));
-  assert.match(missing, /npx agent-kitchen apply/u);
-  assert.match(missing, /data-on="\/shop"/u);
+  const text = flat(renderTop(view));
+  assert.match(text, /<span class="repo">widgets<\/span>/u);
+  assert.doesNotMatch(text, /shop/u);
+  assert.match(flat(renderMissing()), /npx agent-kitchen apply/u);
 });
 
 test("a repo whose first read goes on is not said to be empty", () => {

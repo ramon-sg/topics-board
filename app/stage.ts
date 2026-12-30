@@ -3,7 +3,7 @@
  * the watcher and the clock are given. Every page has a way out: it waits for something that
  * ends in time, the watcher tries again, or it has a button.
  */
-import { repoAt } from "../src/address.js";
+import { pathOfRepo, repoAt } from "../src/address.js";
 import { isOffline, isOwnUrl, OFFLINE_HOST, SCHEME } from "./links.js";
 import type { Trouble } from "./offline.js";
 import type { startService } from "./service.js";
@@ -70,6 +70,9 @@ export class Stage {
   /** How many topics wait in each repo. */
   #waiting: readonly Waiting[] = [];
 
+  /** The repo the panel was last opened from; null until it is told. */
+  #current: string | null = null;
+
   /** The address of the page of the panel. */
   #path = "/";
 
@@ -118,7 +121,7 @@ export class Stage {
    */
   down(trouble: Trouble): void {
     this.#port = null;
-    this.waiting([]);
+    this.waiting([], null);
     const told = this.#shown.kind === "own" ? this.#shown.trouble.why : null;
     const isOfStart =
       told === "starting" || told === "no-service" || told === "failed";
@@ -129,12 +132,22 @@ export class Stage {
   /**
    * Topics wait for the person. The Dock tells those of the repo that is seen.
    * @param all - How many, in each repo.
+   * @param current - The repo the panel was last opened from. When it changes, the window goes
+   *   there: it is how the person says which one they want.
    */
-  waiting(all: readonly Waiting[]): void {
+  waiting(all: readonly Waiting[], current: string | null): void {
     this.#waiting = all;
     const names = all.map(({ repo }) => repo);
     const seen = repoAt(this.#path, names);
     this.#tools.badge(all.find(({ repo }) => repo === seen)?.count ?? 0);
+    const before = this.#current;
+    if (current === null || current === before) return;
+    this.#current = current;
+    const { kind } = this.#shown;
+    if (before === null || current === seen || kind !== "panel") return;
+    if (this.#port !== null) {
+      this.#openPanel(this.#port, pathOfRepo(current, names));
+    }
   }
 
   /** The button was pressed. If the panel answers it is only loaded, again if it was on its way. */
@@ -178,7 +191,7 @@ export class Stage {
     if (this.#shown.kind !== "panel") return;
     this.#cancel();
     this.#path = new URL(url).pathname;
-    this.waiting(this.#waiting);
+    this.waiting(this.#waiting, null);
   }
 
   /**
@@ -232,13 +245,14 @@ export class Stage {
   /**
    * Goes to the panel.
    * @param port - Where it is.
+   * @param path - The page; by default, the one the panel chooses.
    */
-  #openPanel(port: number): void {
+  #openPanel(port: number, path = "/"): void {
     this.#cancel();
     this.#hasBegun = true;
     this.#shown = { kind: "panel", port };
     this.#openedAt = null;
-    this.#tools.load(`http://127.0.0.1:${port}/`);
+    this.#tools.load(`http://127.0.0.1:${port}${path}`);
     this.#cancel = this.#tools.after(LOAD_MS, () => this.crashed());
   }
 
