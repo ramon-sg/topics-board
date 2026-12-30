@@ -16,7 +16,6 @@ import { listWorkspaces } from "./cmux.js";
 import { ConfigError, homeOf, readConfig, updateConfig } from "./config.js";
 import { DecisionReader } from "./decisions.js";
 import { Events, type EventTimes } from "./events.js";
-import { readFiles, type PageFile } from "./files.js";
 import { NAME } from "./health.js";
 import {
   HttpError,
@@ -32,6 +31,7 @@ import { messages } from "./messages.js";
 import { withoutPaths } from "./problems.js";
 import { programsOf, type Programs } from "./programs.js";
 import { Reader, type ReaderTimes, type Sources } from "./reader.js";
+import { Pages } from "./repo-page.js";
 import { readRepo } from "./repos.js";
 import { readSessions, sessionsFolder } from "./sessions.js";
 import { changeOf } from "./settings.js";
@@ -117,7 +117,7 @@ class Router {
 
   readonly #home: string;
 
-  readonly #files: ReadonlyMap<string, PageFile> = readFiles();
+  readonly #pages: Pages;
 
   readonly #log: (line: string) => void;
 
@@ -142,6 +142,7 @@ class Router {
   constructor(options: PanelOptions) {
     const { env, programs = programsOf(env), log } = options;
     this.#options = options;
+    this.#pages = new Pages(env);
     this.#home = homeOf(env);
     this.#log =
       log ??
@@ -302,8 +303,7 @@ class Router {
     }
 
     const [path = "", query = ""] = (exchange.request.url ?? "").split("?", 2);
-    const isQuiet = new URLSearchParams(query).get("quiet") === "1";
-    const route = this.#find(path, exchange, isQuiet);
+    const route = this.#find(path, exchange, new URLSearchParams(query));
     if (route === null) {
       throw new HttpError(STATUS.notFound, messages.server.notFound);
     }
@@ -323,19 +323,20 @@ class Router {
    * Finds what an address does.
    * @param path - It, without what follows `?`.
    * @param exchange - The request.
-   * @param isQuiet - Whether it asks for few reads.
+   * @param query - What follows `?`.
    * @returns Null if there is no such address.
    */
-  #find(path: string, exchange: Exchange, isQuiet: boolean): Route | null {
+  #find(
+    path: string,
+    exchange: Exchange,
+    query: URLSearchParams,
+  ): Route | null {
     const { request, response } = exchange;
-    const file = this.#files.get(path);
-    if (file !== undefined) {
+    const file = this.#pages.find(path, query.get("repo"));
+    if (file !== null) {
       const headers = { "Cache-Control": "no-cache" };
 
-      return {
-        read: () =>
-          send(request, response, { status: STATUS.ok, ...file, headers }),
-      };
+      return { read: () => send(request, response, { ...file, headers }) };
     }
 
     const [, encoded, what] = TOPIC.exec(path) ?? [];
@@ -364,7 +365,12 @@ class Router {
           },
         };
       case "/api/events":
-        return { read: () => this.#events.add(request, response, isQuiet) };
+        return {
+          read: () => {
+            const isQuiet = query.get("quiet") === "1";
+            this.#events.add(request, response, isQuiet);
+          },
+        };
       case "/api/config":
         return { write: async () => this.#configure(exchange) };
       default:

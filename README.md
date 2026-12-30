@@ -31,7 +31,9 @@ topics-board serve
 
 Open <http://127.0.0.1:4790>. Ctrl-C ends it. `serve --port 5000` uses another port, only that time.
 
-The panel shows the repos listed in `board.json`. To add one, run this in its checkout, with the `issue-flow` version of that repo:
+Each repo has its own address, with only its topics and its notices: `acme/widgets` is at <http://127.0.0.1:4790/widgets>. A topic of that repo that is worked on in another one shows there too. With several repos, tap the name at the top to change; <http://127.0.0.1:4790> opens the last one you saw. What they share is the program and the limit of topics at once on that Mac.
+
+The panel knows the repos listed in `board.json`. `npx agent-kitchen apply` adds the repo you run it in. To do it by hand, run this in its checkout, with the `issue-flow` version of that repo:
 
 ```sh
 npx @ramon-sg/issue-flow@0.10.0 topics setup      # once per repo: gets it ready for topics
@@ -57,7 +59,9 @@ You need Tailscale on the Mac and on the iPhone, with the same account, and iOS 
 
 1. On the Mac, run `topics-board link`. It shows the address and a QR. If your tailnet does not allow publishing yet, it gives you the page to turn it on.
 2. Scan the QR with the iPhone and open it in Safari.
-3. Tap Share and then "Add to Home Screen" («Agregar a inicio»).
+3. Tap Share and then "Add to Home Screen" («Agregar a inicio»). The icon has the name of the repo and opens that repo: add one for each repo you want at hand.
+
+`topics-board link --repo acme/widgets` shows only the address and the QR of that repo.
 
 **Use `https` if you can.** Turn on HTTPS certificates in the [DNS page of Tailscale](https://login.tailscale.com/admin/dns) and run `topics-board link` again. If the panel was already on the iPhone with `http`, delete that icon and add the new one. Your Mac's name in Tailscale will be in the public certificate logs, which anyone can read: if it says something you do not want to show, change it first. Without certificates the panel is published with `http`, with [this limit](#security-and-limits).
 
@@ -70,7 +74,7 @@ topics-board app install   # builds it and puts it in ~/Applications
 topics-board app remove    # deletes it and its data
 ```
 
-"Topics Board" is a small window on the same panel, with the number of topics that wait for you in the Dock. It does not replace the panel: it needs `serve` or `service install`.
+"Topics Board" is a small window on the same panel, which opens the last repo you saw. The Dock shows how many topics of that repo wait for you. It does not replace the panel: it needs `serve` or `service install`.
 
 - **Size:** it downloads about 120 MB and takes about 250 MB. Building it needs 2 GB free, macOS 13 or later, and Node 22.12 or later with npm, even if you use Bun.
 - **The red button hides it**; ⌘Q quits it. Quit it before installing or removing it.

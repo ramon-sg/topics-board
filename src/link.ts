@@ -1,5 +1,6 @@
 /** @file `topics-board link`: the address of the panel for the phone. */
-import { ConfigError, readConfig, updateConfig } from "./config.js";
+import { pathOfRepo } from "./address.js";
+import { ConfigError, readConfig, repoKey, updateConfig } from "./config.js";
 import { healthOf, isTaken } from "./health.js";
 import { messages } from "./messages.js";
 import type { Output } from "./output.js";
@@ -12,9 +13,39 @@ import { qrOf } from "./qr.js";
 export interface LinkCommand extends Output {
   env: NodeJS.ProcessEnv;
   programs?: Programs;
+  /** The repo whose address is shown; without it, those of all. */
+  repo?: string;
 }
 
 const texts = messages.link;
+
+/**
+ * Shows the address of the repo that was asked for, or of each one, and one QR.
+ * @param address - The one of the panel.
+ * @param command - What to use.
+ */
+function tellAddresses(address: string, command: LinkCommand): void {
+  const { env, say, warn, canDraw, repo } = command;
+  const { repos } = readConfig(env);
+  const names = Object.keys(repos);
+  const asked = repo === undefined ? undefined : repoKey(repos, repo);
+  if (repo !== undefined && asked === undefined) warn(texts.unknownRepo(repo));
+  const shown = asked === undefined ? names : [asked];
+
+  /**
+   * Where a repo is.
+   * @param name - Its name.
+   * @returns Its address.
+   */
+  const urlOf = (name: string): string =>
+    new URL(pathOfRepo(name, names), address).href;
+
+  if (shown.length === 0) say(texts.done(address));
+  for (const name of shown) say(texts.doneFor(name, urlOf(name)));
+  const [only] = shown;
+  const isOne = only !== undefined && shown.length === 1;
+  if (canDraw) say(`\n${qrOf(isOne ? urlOf(only) : address)}\n`);
+}
 
 /**
  * Publishes the panel and shows its address.
@@ -22,7 +53,7 @@ const texts = messages.link;
  * @throws ConfigError or LinkError, for the user.
  */
 async function turnOn(command: LinkCommand): Promise<void> {
-  const { env, say, canDraw, programs = programsOf(env) } = command;
+  const { env, say, programs = programsOf(env) } = command;
   const { port } = readConfig(env);
   const isRunning = (await healthOf(port)) !== null;
   if (!isRunning && (await isTaken(port))) {
@@ -44,8 +75,7 @@ async function turnOn(command: LinkCommand): Promise<void> {
     throw new LinkError(`${error.message}\n${texts.later}`);
   }
 
-  say(texts.done(address));
-  if (canDraw) say(`\n${qrOf(address)}\n`);
+  tellAddresses(address, command);
   say(texts.howTo);
   if (address.startsWith("http:")) say(notSecured ?? texts.noCertificates);
   if (!isRunning) say(texts.notRunning);

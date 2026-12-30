@@ -53,6 +53,11 @@ const EXACT =
 
 const LIMITS = { timeoutMs: 120_000, maxBytes: 4_000_000 };
 
+const GIT_LIMITS = { timeoutMs: 10_000, maxBytes: 1_000_000 };
+
+/** Where a repo pins its tools. */
+const RUNNER = ".agents/runner.json";
+
 /** Only the user's. */
 const OWN_FOLDER = 0o700;
 
@@ -92,21 +97,18 @@ export function isBefore(version: string, first: string): boolean {
 }
 
 /**
- * The version a repo pins.
- * @param repo - Its name, for the user.
- * @param path - Its checkout.
+ * The version a `runner.json` pins.
+ * @param repo - The name of its repo, for the user.
+ * @param text - What it has.
  * @returns The version, or what is wrong. Its `runner` does not matter here.
  */
-function pinnedVersion(
+function versionIn(
   repo: string,
-  path: string,
+  text: string,
 ): { version: string } | FlowProblem {
-  const file = join(path, ".agents", "runner.json");
-  if (!existsSync(file)) return { problem: messages.repos.noRunner(repo) };
-
   let data: unknown;
   try {
-    data = JSON.parse(readFileSync(file, "utf8"));
+    data = JSON.parse(text);
   } catch {
     return { problem: messages.repos.badRunner(repo) };
   }
@@ -120,6 +122,66 @@ function pinnedVersion(
   return isBefore(version, OLDEST)
     ? { problem: messages.repos.oldFlow(repo, version, OLDEST) }
     : { version };
+}
+
+/**
+ * Whether what is on GitHub, as far as git knows, pins a version that can be used: then the
+ * checkout only has to catch up. It asks nobody else.
+ * @param repo - Its name.
+ * @param path - Its checkout.
+ * @param programs - How to find and run git.
+ * @returns False also if git cannot tell.
+ */
+async function isBehind(
+  repo: string,
+  path: string,
+  programs: Programs,
+): Promise<boolean> {
+  const git = programs.find("git");
+  if (git === null) return false;
+  for (const branch of ["HEAD", "main", "master"]) {
+    const what = `refs/remotes/origin/${branch}:${RUNNER}`;
+    // oxlint-disable-next-line eslint/no-await-in-loop -- the first one that is there decides
+    const { code, stdout } = await run(git, ["show", what], {
+      cwd: path,
+      env: programs.env,
+      ...GIT_LIMITS,
+    });
+
+    if (code === 0) return "version" in versionIn(repo, stdout);
+  }
+
+  return false;
+}
+
+/**
+ * The version a repo pins.
+ * @param repo - Its name, for the user.
+ * @param path - Its checkout.
+ * @param programs - How to find and run git.
+ * @returns The version, or what is wrong.
+ */
+async function pinnedVersion(
+  repo: string,
+  path: string,
+  programs: Programs,
+): Promise<{ version: string } | FlowProblem> {
+  const file = join(path, RUNNER);
+  let found: { version: string } | FlowProblem = {
+    problem: messages.repos.noRunner(repo),
+  };
+
+  try {
+    found = versionIn(repo, readFileSync(file, "utf8"));
+  } catch {
+    if (existsSync(file)) found = { problem: messages.repos.badRunner(repo) };
+  }
+
+  if ("version" in found) return found;
+
+  return (await isBehind(repo, path, programs))
+    ? { problem: messages.repos.behind(repo) }
+    : found;
 }
 
 /**
@@ -366,7 +428,7 @@ export async function issueFlow(
   path: string,
   programs: Programs,
 ): Promise<IssueFlow | FlowProblem> {
-  const pinned = pinnedVersion(repo, path);
+  const pinned = await pinnedVersion(repo, path, programs);
   if ("problem" in pinned) return pinned;
   const { version } = pinned;
 

@@ -31,7 +31,9 @@ topics-board serve
 
 Abre <http://127.0.0.1:4790>. Se cierra con Ctrl-C. `serve --port 5000` usa otro puerto, solo esa vez.
 
-El panel muestra los repos que están en `board.json`. Para sumar uno, corre esto en su checkout, con la versión de `issue-flow` de ese repo:
+Cada repo tiene su propia dirección, con solo sus temas y sus avisos: `acme/widgets` está en <http://127.0.0.1:4790/widgets>. Un tema de ese repo que se trabaja en otro también aparece ahí. Si hay varios repos, tocas el nombre de arriba para cambiar; <http://127.0.0.1:4790> abre el último que viste. Lo que comparten es el programa y el límite de temas a la vez en ese Mac.
+
+El panel conoce los repos que están en `board.json`. `npx agent-kitchen apply` suma el repo donde lo corres. Para hacerlo a mano, corre esto en su checkout, con la versión de `issue-flow` de ese repo:
 
 ```sh
 npx @ramon-sg/issue-flow@0.10.0 topics setup      # una vez por repo: lo deja listo para los temas
@@ -57,7 +59,9 @@ Necesitas Tailscale en el Mac y en el iPhone, con la misma cuenta, y iOS 16.4 o 
 
 1. En el Mac, corre `topics-board link`. Muestra la dirección y un QR. Si tu red de Tailscale todavía no permite publicar, te da la página para activarlo.
 2. Escanea el QR con el iPhone y ábrelo en Safari.
-3. Toca Compartir y después «Agregar a inicio».
+3. Toca Compartir y después «Agregar a inicio». El ícono lleva el nombre del repo y abre ese repo: agrega uno por cada repo que quieras tener a mano.
+
+`topics-board link --repo acme/widgets` muestra solo la dirección y el QR de ese repo.
 
 **Usa `https` si puedes.** Activa los certificados HTTPS en la [página de DNS de Tailscale](https://login.tailscale.com/admin/dns) y corre otra vez `topics-board link`. Si ya tenías el panel en el iPhone con `http`, borra ese ícono y agrega el nuevo. El nombre de tu Mac en Tailscale quedará en los registros públicos de certificados, que cualquiera puede leer: si dice algo que no quieres mostrar, cámbialo antes. Sin certificados el panel se publica con `http`, con [este límite](#seguridad-y-límites).
 
@@ -70,7 +74,7 @@ topics-board app install   # la arma y la deja en ~/Applications
 topics-board app remove    # la borra, con sus datos
 ```
 
-«Topics Board» es una ventana pequeña con el mismo panel, y en el Dock muestra cuántos temas te esperan. No reemplaza al panel: necesita `serve` o `service install`.
+«Topics Board» es una ventana pequeña con el mismo panel, que abre el último repo que viste. En el Dock muestra cuántos temas de ese repo te esperan. No reemplaza al panel: necesita `serve` o `service install`.
 
 - **Tamaño:** descarga unos 120 MB y ocupa unos 250 MB. Armarla necesita 2 GB libres, macOS 13 o posterior, y Node 22.12 o posterior con npm, aunque uses Bun.
 - **El botón rojo la oculta**; ⌘Q la cierra. Ciérrala antes de instalarla de nuevo o de quitarla.

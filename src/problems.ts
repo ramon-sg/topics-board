@@ -6,6 +6,8 @@ import type { BoardInput, Listed } from "./places.js";
 /** Something to look at in a repo. */
 export interface BoardProblem {
   repo: string;
+  /** The repos whose panel tells it: itself, or those with topics that are worked there. */
+  tellIn: string[];
   /** Whether nothing of the repo could be read. */
   unread: boolean;
   text: string;
@@ -47,6 +49,13 @@ function withoutWorktrees(
     .filter((repo) => input.worktrees[repo] === undefined)
     .map((repo) => ({
       repo,
+      tellIn: [
+        ...new Set(
+          topics
+            .filter((one) => one.repo === repo)
+            .map(({ data }) => data.repo),
+        ),
+      ],
       unread: false,
       text: (input.config.repos[repo] === undefined
         ? notInSettings
@@ -66,12 +75,19 @@ export function problemsOf(
   topics: readonly Listed[],
 ): BoardProblem[] {
   const settings = Object.entries(input.config.repoProblems).map(
-    ([repo, text]) => ({ repo, unread: true, text }),
+    ([repo, text]) => ({ repo, tellIn: [repo], unread: true, text }),
   );
 
   const unread = input.repos.flatMap((data) =>
     "problem" in data
-      ? [{ repo: data.repo, unread: true, text: data.problem }]
+      ? [
+          {
+            repo: data.repo,
+            tellIn: [data.repo],
+            unread: true,
+            text: data.problem,
+          },
+        ]
       : [],
   );
 
@@ -84,7 +100,7 @@ export function problemsOf(
       ...rejected.slice(0, 1).map((at) => leftOut(rejected.length, at)),
       ...(problems > 0 ? [badTopics(problems)] : []),
       ...(warnings > 0 ? [warned(warnings)] : []),
-    ].map((text) => ({ repo, unread: false, text }));
+    ].map((text) => ({ repo, tellIn: [repo], unread: false, text }));
   });
 
   const told = new Set(

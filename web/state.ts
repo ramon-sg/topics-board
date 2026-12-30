@@ -2,6 +2,7 @@
  * @file What the page shows and what it works out from the data, without touching the page:
  * everything here is pure.
  */
+import { nameOfRepo, pathOfRepo, repoAt } from "../src/address.js";
 import type { BoardGroup, Card } from "../src/board.js";
 import type { Decision, Decisions } from "../src/decisions.js";
 import type { State } from "../src/reader.js";
@@ -67,6 +68,7 @@ export type Sheet =
   | { kind: "close"; closings: Closings }
   | { kind: "half"; key: string }
   | { kind: "groups" }
+  | { kind: "repos" }
   | { kind: "settings"; slots: number };
 
 /** Something done here that the board does not tell yet. */
@@ -75,9 +77,23 @@ export interface Settled {
   at: number;
 }
 
+/** A repo of the panel, to go to it. */
+export interface RepoLink {
+  repo: string;
+  name: string;
+  path: string;
+  /** How many of its topics wait for the person. */
+  yours: number;
+}
+
 /** Everything the page is made of. */
 export interface View {
+  /** Only what is of the repo that is seen. */
   board: PageState;
+  /** The repo that is seen; null if there is none. */
+  repo: string | null;
+  /** All the repos of the panel. */
+  repos: RepoLink[];
   /** The time, in milliseconds. */
   now: number;
   /** The key of the chosen group; null for all. */
@@ -145,6 +161,117 @@ export function agoOf(card: Card, view: Pick<View, "board" | "now">): string {
   const since = Math.max(0, view.now - Date.parse(view.board.readAt));
 
   return `, ${timeAgo(card.ageMs + since)}`;
+}
+
+/**
+ * The repos of the panel, also those that could not be read.
+ * @param board - What was read.
+ * @returns Their names, in the order of the settings.
+ */
+export function repoNames(
+  board: Pick<PageState, "repos" | "problems">,
+): string[] {
+  const unread = board.problems.filter((problem) => problem.unread);
+
+  return [
+    ...new Set([
+      ...board.repos.map(({ repo }) => repo),
+      ...unread.map(({ repo }) => repo),
+    ]),
+  ];
+}
+
+/**
+ * The repos of the panel, to go from one to another.
+ * @param board - What was read.
+ * @returns Them.
+ */
+export function repoLinks(board: PageState): RepoLink[] {
+  const names = repoNames(board);
+
+  return names.map((repo) => ({
+    repo,
+    name: nameOfRepo(repo),
+    path: pathOfRepo(repo, names),
+    yours: board.cards.filter(
+      ({ mainRepo, section }) => mainRepo === repo && section === "yours",
+    ).length,
+  }));
+}
+
+/**
+ * Where the page goes when it is opened without a repo: to the last one that was seen, or to
+ * the first.
+ * @param path - The address of the page.
+ * @param board - What was read.
+ * @param last - The name of the last one.
+ * @returns The address; null if it stays.
+ */
+export function wayOut(
+  path: string,
+  board: Pick<PageState, "repos" | "problems">,
+  last: string | null,
+): string | null {
+  const names = repoNames(board);
+  const [first] = names;
+  if (path !== "/" || first === undefined) return null;
+  const known = last === null ? undefined : names.find((one) => one === last);
+
+  return pathOfRepo(known ?? first, names);
+}
+
+/**
+ * The repo of the address of the page.
+ * @param path - It.
+ * @param board - What was read.
+ * @returns Its name; null if it is of none.
+ */
+export function seenRepo(
+  path: string,
+  board: Pick<PageState, "repos" | "problems">,
+): string | null {
+  return repoAt(path, repoNames(board));
+}
+
+/**
+ * Leaves in a board only what is of a repo. Its topics are those it lists, also the ones that
+ * are worked in another repo. The slots are of the whole Mac, so they stay.
+ * @param board - What was read.
+ * @param repo - Its name.
+ * @returns The board of that repo.
+ */
+export function boardOf(board: PageState, repo: string): PageState {
+  const cards = board.cards.filter(({ mainRepo }) => mainRepo === repo);
+  const start = `${repo}:`.toLowerCase();
+
+  /**
+   * Whether something half done is of the repo: it is there or it is of one of its topics.
+   * @param where - The repo that has it.
+   * @param keys - The topics it names.
+   * @returns True if so.
+   */
+  const isOwn = (where: string, ...keys: string[]): boolean =>
+    where === repo || keys.some((key) => key.toLowerCase().startsWith(start));
+
+  const { link } = board;
+
+  return {
+    ...board,
+    cards,
+    groups: board.groups.filter((group) => group.repo === repo),
+    concessions: board.concessions.filter((one) =>
+      isOwn(one.repo, one.topic.key),
+    ),
+    stubs: board.stubs.filter((one) =>
+      isOwn(one.repo, one.consumer.key, one.provider.key),
+    ),
+    problems: board.problems.filter(({ tellIn }) => tellIn.includes(repo)),
+    repos: board.repos.filter((one) => one.repo === repo),
+    moreWaitingThanWorking:
+      cards.filter(({ reason }) => reason === "ready").length >
+      cards.filter(({ section }) => section === "working").length,
+    link: link && new URL(pathOfRepo(repo, repoNames(board)), link).href,
+  };
 }
 
 /**

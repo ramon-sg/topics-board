@@ -161,9 +161,10 @@ export class Deeds {
       const board = answer.data as unknown as PageState;
       page.show(board);
       const { done, later } = texts.refresh;
-      const { length } = board.problems.filter(({ unread }) => unread);
+      const own = page.view()?.board.problems ?? [];
+      const isRead = !own.some(({ unread }) => unread);
       if (board.refreshing) page.say(later);
-      else page.say(length === 0 ? done : texts.problems.unread(length));
+      else page.say(isRead ? done : texts.problems.unread);
     } else if (answer.reached) page.say(outcomeOf(answer).text);
     else this.#lose();
 

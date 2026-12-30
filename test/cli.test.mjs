@@ -56,6 +56,8 @@ for (const args of [
   ["app", "install", "--port", "5000"],
   ["link", "more"],
   ["serve", "--off"],
+  ["serve", "--repo", "acme/widgets"],
+  ["link", "--off", "--repo", "acme/widgets"],
   ["service"],
   ["service", "nope"],
   ["service", "status", "--port", "5000"],

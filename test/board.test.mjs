@@ -813,8 +813,18 @@ test("every repo with a problem is told, also those of the settings", () => {
 
   assert.equal(cards.length, 1);
   assert.deepEqual(problems.slice(0, 2), [
-    { repo: "acme/bad", unread: true, text: "Mal escrito." },
-    { repo: "acme/gone", unread: true, text: "No existe." },
+    {
+      repo: "acme/bad",
+      tellIn: ["acme/bad"],
+      unread: true,
+      text: "Mal escrito.",
+    },
+    {
+      repo: "acme/gone",
+      tellIn: ["acme/gone"],
+      unread: true,
+      text: "No existe.",
+    },
   ]);
   assert.deepEqual(
     problems.slice(2).map(({ repo: name, unread }) => [name, unread]),

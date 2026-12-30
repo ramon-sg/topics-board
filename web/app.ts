@@ -56,6 +56,12 @@ const does: Record<string, (on: string) => Promise<void> | void> = {
     page.filter = FILTERS.find((one) => one === on) ?? "all";
     page.draw();
   },
+  repos: () => page.open({ kind: "repos" }),
+  repo: (on) => {
+    // NOTE: another page forgets what goes on, as the closing of several topics.
+    if (deeds.isGoing()) page.say(texts.repos.wait);
+    else location.assign(on);
+  },
   groups: () => page.open({ kind: "groups" }),
   group: (on) => {
     page.choose(on || null);

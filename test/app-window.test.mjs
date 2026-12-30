@@ -305,8 +305,9 @@ async function panel(context, port = 0) {
 }
 
 const board = (...sections) => {
-  const cards = sections.map((section) => ({ section }));
-  return `event: board\ndata: ${JSON.stringify({ cards })}\n\n`;
+  const cards = sections.map((section) => ({ section, mainRepo: "acme/a" }));
+  const repos = [{ repo: "acme/a" }, { repo: "acme/b" }];
+  return `event: board\ndata: ${JSON.stringify({ cards, repos })}\n\n`;
 };
 
 const TIMES = { retryMs: 20, askMs: 500, silenceMs: 1000, busyMs: 50 };
@@ -320,7 +321,8 @@ function watch(context, port, times = {}) {
       down: ({ why }) => {
         if (events.at(-1)?.[1] !== why) events.push(["down", why]);
       },
-      waiting: (count) => events.push(["waiting", count]),
+      waiting: (all) =>
+        events.push(["waiting", all.map(({ count }) => count).join()]),
     },
     { ...TIMES, ...times },
   );
@@ -351,9 +353,9 @@ describe("Watch", () => {
     server.write(text.slice(0, 40));
     await pause(20);
     server.write(`${text.slice(40)}:\n\nevent: beat\ndata: {}\n\n`);
-    await seen.until("waiting", 2);
+    await seen.until("waiting", "2,0");
     server.write(board("working"));
-    await seen.until("waiting", 0);
+    await seen.until("waiting", "0,0");
 
     assert.deepEqual(server.asked, ["/api/health", EVENTS]);
   });
@@ -365,7 +367,7 @@ describe("Watch", () => {
     server.write('event: board\ndata: {"cards":3}\n\n');
     server.write("event: board\ndata: {\n\n");
     server.write(board("yours"));
-    await seen.until("waiting", 1);
+    await seen.until("waiting", "1,0");
 
     assert.equal(seen.events.length, 2);
   });
@@ -423,10 +425,10 @@ describe("Watch", () => {
     const seen = watch(context, () => server.port);
     await server.listened();
     server.write(board("yours"));
-    await seen.until("waiting", 1);
+    await seen.until("waiting", "1,0");
     server.state.events = 503;
     server.cut();
-    await seen.until("waiting", 0);
+    await seen.until("waiting", "");
   });
 
   test("it can be told to look later", async (context) => {

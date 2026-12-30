@@ -1,6 +1,7 @@
 // Tests of `issueFlow`, with a false installer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -271,4 +272,41 @@ test("without any program it says which one is missing", async (context) => {
 
   assert.match(flow.problem, /«npm»/);
   assert.deepEqual(s.installs(), []);
+});
+
+test("a checkout that is behind GitHub is told to pull, not to change its files", async (context) => {
+  const s = sandbox(context);
+  const programs = {
+    ...s.programs,
+    find: (name) => (name === "git" ? "git" : s.programs.find(name)),
+  };
+  const path = s.repo("widgets", "");
+  const file = join(path, ".agents", "runner.json");
+  const good = readFileSync(file, "utf8");
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args],
+      {
+        cwd: path,
+      },
+    );
+  git("init", "-q");
+  const old = good.replace("0.10.0", "0.9.0");
+  const commit = (text) => {
+    writeFileSync(file, text);
+    git("add", "-A");
+    git("commit", "-qm", "x", "--allow-empty");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+  };
+  const problem = async () =>
+    (await issueFlow("acme/widgets", path, programs)).problem;
+
+  commit(old);
+  assert.match(await problem(), /usa issue-flow 0\.9\.0/);
+  commit(good);
+  writeFileSync(file, old);
+  assert.match(await problem(), /está atrasada\. Corre git pull/);
+  renameSync(file, `${file}.gone`);
+  assert.match(await problem(), /está atrasada/);
 });

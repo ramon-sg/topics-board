@@ -15,13 +15,18 @@ import {
   type Trouble,
 } from "./render.js";
 import { html } from "./html.js";
+import { renderMissing } from "./repos.js";
 import { renderSheet } from "./sheets.js";
 import {
+  boardOf,
   chosenGroup,
   COLUMNS,
   isNewer,
+  repoLinks,
   sectionCards,
+  seenRepo,
   TABS,
+  wayOut,
   withSettled,
   type Action,
   type Filter,
@@ -34,8 +39,11 @@ import {
 import { texts } from "./texts.js";
 import { placeToast, say, tell } from "./toast.js";
 
-/** Where the chosen group is kept. */
-const GROUP_KEY = "topics-board.group";
+/** Where the chosen group of each repo is kept: the address of the repo goes after. */
+const GROUP_KEY = "topics-board.group:";
+
+/** Where the last repo that was seen is kept. */
+const REPO_KEY = "topics-board.repo";
 
 /** The section seen first. */
 const FIRST_TAB = "yours";
@@ -69,14 +77,29 @@ function name(id: string, text: string): void {
 }
 
 /**
- * The group chosen the last time.
- * @returns Its key; null without one or if the browser keeps nothing.
+ * What was kept the last time.
+ * @param key - Its name.
+ * @returns It; null without one or if the browser keeps nothing.
  */
-function savedGroup(): string | null {
+function saved(key: string): string | null {
   try {
-    return localStorage.getItem(GROUP_KEY);
+    return localStorage.getItem(key);
   } catch {
     return null;
+  }
+}
+
+/**
+ * Keeps something for the next time.
+ * @param key - Its name.
+ * @param value - It; null to forget it.
+ */
+function keep(key: string, value: string | null): void {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // NOTE: a browser that keeps nothing still works for now.
   }
 }
 
@@ -84,7 +107,10 @@ function savedGroup(): string | null {
 export class Page {
   board: PageState | null = null;
 
-  group = savedGroup();
+  /** The repo of the address; null until something was read, or if it is of none. */
+  repo: string | null = null;
+
+  group = saved(GROUP_KEY + location.pathname);
 
   tab: Tab = FIRST_TAB;
 
@@ -144,11 +170,16 @@ export class Page {
   view(): View | null {
     if (this.board === null) return null;
     const now = Date.now();
+    const whole = withSettled(this.board, this.settled, now);
+    const { repo } = this;
+    const board = repo === null ? whole : boardOf(whole, repo);
 
     return {
-      board: withSettled(this.board, this.settled, now),
+      board,
+      repo,
+      repos: repoLinks(whole),
       now,
-      group: chosenGroup(this.board, this.group),
+      group: chosenGroup(board, this.group),
       filter: this.filter,
       offline: this.trouble !== null,
       busy: this.busy,
@@ -172,6 +203,16 @@ export class Page {
     }
 
     this.board = board;
+    const way = wayOut(location.pathname, board, saved(REPO_KEY));
+    if (way !== null) {
+      // NOTE: another load, and not only another address: the icon of the phone is made from it.
+      location.replace(way);
+
+      return;
+    }
+
+    this.repo = seenRepo(location.pathname, board);
+    if (this.repo !== null) keep(REPO_KEY, this.repo);
     this.onBoard();
     this.draw();
   }
@@ -215,10 +256,23 @@ export class Page {
       return;
     }
 
+    const isMissing = view.repo === null && view.repos.length > 0;
+    part("missing").hidden = !isMissing;
+    if (isMissing) {
+      part("main").hidden = true;
+      part("nav").hidden = true;
+      patch(part("top"), html`<h1>${texts.repos.missing}</h1>`);
+      patch(part("missing"), renderMissing(view));
+
+      return;
+    }
+
     document.body.dataset.tab = this.tab;
     document.body.toggleAttribute("data-empty", view.board.cards.length === 0);
     const { length } = sectionCards(view, FIRST_TAB);
-    document.title = length === 0 ? texts.title : `(${length}) ${texts.title}`;
+    const own = view.repos.find(({ repo }) => repo === view.repo);
+    const title = own?.name ?? texts.title;
+    document.title = length === 0 ? title : `(${length}) ${title}`;
     patch(part("top"), renderTop(view));
     patch(part("notices"), renderNotices(view));
     patch(part("groups"), renderGroups(view));
@@ -276,12 +330,7 @@ export class Page {
   choose(key: string | null): void {
     this.group = key;
     this.allHalves = false;
-    try {
-      if (key === null) localStorage.removeItem(GROUP_KEY);
-      else localStorage.setItem(GROUP_KEY, key);
-    } catch {
-      // NOTE: a browser that keeps nothing still chooses it for now.
-    }
+    keep(GROUP_KEY + location.pathname, key);
   }
 
   /**

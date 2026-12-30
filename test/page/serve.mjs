@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
 import { buildBoard } from "../../dist/board.js";
+import { repoAt } from "../../dist/address.js";
 import { readFiles } from "../../dist/files.js";
 import { SAFE_HEADERS } from "../../dist/http.js";
 import { decisionsOf, scenes, session } from "./data.mjs";
@@ -233,7 +234,10 @@ async function answer(request, path) {
 
 const server = createServer(async (request, response) => {
   const [path] = request.url.split("?", 1);
-  const file = files.get(path);
+  const names = repos.map(({ repo }) => repo);
+  const file = files.get(
+    repoAt(path, names) === null && path !== "/nope" ? path : "/",
+  );
   if (file !== undefined) {
     response.writeHead(200, { ...SAFE_HEADERS, "Content-Type": file.type });
     response.end(file.body);

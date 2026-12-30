@@ -14,7 +14,9 @@ import {
   renderPlans,
   renderTop,
 } from "../dist/web/render.js";
+import { renderMissing } from "../dist/web/repos.js";
 import { renderSheet } from "../dist/web/sheets.js";
+import { repoLinks } from "../dist/web/state.js";
 import { config, input, pr, topic } from "./fake-mac.mjs";
 
 const ATTACK = `<img src=x onerror="alert('1')">`;
@@ -55,6 +57,8 @@ const flat = ({ text }) =>
 
 const viewOf = (board, more = {}) => ({
   board,
+  repo: "acme/widgets",
+  repos: repoLinks(board),
   now: NOW,
   group: null,
   filter: "all",
@@ -255,7 +259,7 @@ test("without groups there is nothing to choose, and without topics it says what
   assert.match(column(view, "yours"), /Todavía no hay temas/u);
   const problems = [{ repo: "acme/widgets", unread: true, text: "No." }];
   const unread = viewOf({ ...view.board, problems });
-  assert.match(column(unread, "yours"), /Cuando se pueda leer un repo/u);
+  assert.match(column(unread, "yours"), /Cuando se pueda leer este repo/u);
 });
 
 test("a free topic starts, and with every slot taken it cannot", () => {
@@ -344,7 +348,6 @@ test("a repo that could not be read is told, with the time of what is shown", ()
     ],
   });
   const text = flat(renderNotices(view));
-  assert.match(text, /Un repo no se pudo leer/u);
   assert.match(text, /Revisa la conexión\. Se muestra lo de las \d/u);
   assert.doesNotMatch(text, /Un aviso/u);
 });
@@ -574,4 +577,27 @@ test("without connection it says from when is what is shown", () => {
   assert.doesNotMatch(flat(renderOffline({ reason: null }, null)), /último/u);
   isText(flat(renderOffline({ reason: ATTACK }, null)));
   assert.equal(flat(renderOffline(null, NOW)), "");
+});
+
+test("with one repo its name is only told; with more, it is the way to another", () => {
+  const board = boardOf([ready()]);
+  const one = flat(renderTop(viewOf(board)));
+  assert.match(one, /<span class="repo">widgets<\/span>/u);
+  assert.doesNotMatch(one, /data-do="repos"/u);
+
+  const other = { ...board.repos[0], repo: "acme/shop" };
+  const view = viewOf({ ...board, repos: [...board.repos, other] });
+  assert.match(flat(renderTop(view)), /data-do="repos"[^>]*>widgets</u);
+  const text = flat(renderSheet({ kind: "repos" }, view));
+  assert.match(
+    text,
+    /data-on="\/widgets" aria-pressed="true"><strong>widgets<\/strong><span>1 te espera/u,
+  );
+  assert.match(
+    text,
+    /data-on="\/shop" aria-pressed="false"><strong>shop<\/strong><span>Nada te espera/u,
+  );
+  const missing = flat(renderMissing({ ...view, repo: null }));
+  assert.match(missing, /npx agent-kitchen apply/u);
+  assert.match(missing, /data-on="\/shop"/u);
 });

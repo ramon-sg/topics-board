@@ -286,3 +286,25 @@ test("settings that cannot be read are told and nothing is published", async (co
   assert.match(s.said(), /no es un JSON válido/);
   assert.deepEqual(s.calls(), []);
 });
+
+const REPOS = {
+  "acme/widgets": { path: "/w/widgets" },
+  "acme/shop": { path: "/w/shop" },
+};
+
+test("each repo has its address; one that is asked for has the QR", async (context) => {
+  const s = setup(context, { port: PORT, repos: REPOS });
+
+  assert.equal(await s.run(), 0);
+  assert.ok(s.said().includes(`acme/widgets en ${LINK}/widgets`));
+  assert.ok(s.said().includes(`acme/shop en ${LINK}/shop`));
+  assert.ok(s.said().includes(qrOf(LINK)));
+
+  assert.equal(await s.run(false, { repo: "Acme/Shop" }), 0);
+  assert.ok(s.said().includes(qrOf(`${LINK}/shop`)));
+  assert.doesNotMatch(s.said(), /widgets/);
+
+  assert.equal(await s.run(false, { repo: "acme/nope" }), 0);
+  assert.match(s.said(), /acme\/nope no está en el panel/);
+  assert.ok(s.said().includes(qrOf(LINK)));
+});

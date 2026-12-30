@@ -3,6 +3,7 @@ import type { Card, TopicRef } from "../src/board.js";
 import type { Decision, Decisions } from "../src/decisions.js";
 import { html, link, withCode, type Html, type Value } from "./html.js";
 import { renderGroupCard, revisitText } from "./render.js";
+import { renderRepoLinks } from "./repos.js";
 import {
   confirmableKeys,
   countClosings,
@@ -495,6 +496,11 @@ export function renderSheet(open: Sheet, view: View): Html {
       return renderCloseSheet(open.closings, view);
     case "half":
       return renderHalf(open.key, view);
+    case "repos":
+      return sheet(
+        texts.repos.pick,
+        html`<div class="gs all">${renderRepoLinks(view)}</div>`,
+      );
     case "groups":
       return renderGroupSheet(view);
     default:

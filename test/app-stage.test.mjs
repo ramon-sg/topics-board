@@ -159,7 +159,8 @@ test("an answer of launchd that comes late does not hide the panel", () => {
 test("the same trouble is not loaded again, and the count clears", () => {
   const s = stage({ isUp: true });
   s.pass(100);
-  s.stage.waiting(3);
+  s.stage.navigated(`${PANEL}widgets`);
+  s.stage.waiting([{ repo: "acme/widgets", count: 3 }]);
   assert.equal(s.badge, 3);
   s.stop();
   s.pass(20_000);
@@ -278,4 +279,18 @@ test("from anywhere, once the panel is well the window ends on it", () => {
   };
   walk([]);
   assert.ok(count > 40_000, String(count));
+});
+
+test("the Dock counts only the repo that is seen", () => {
+  const s = stage({ isUp: true });
+  s.pass(100);
+  s.stage.waiting([
+    { repo: "acme/widgets", count: 3 },
+    { repo: "acme/shop", count: 1 },
+  ]);
+  assert.equal(s.badge, 0);
+  s.stage.navigated(`${PANEL}shop`);
+  assert.equal(s.badge, 1);
+  s.stage.navigated(`${PANEL}widgets`);
+  assert.equal(s.badge, 3);
 });
