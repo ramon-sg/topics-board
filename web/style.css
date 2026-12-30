@@ -172,6 +172,12 @@ h1 {
   font-weight: 700;
 }
 
+.repo {
+  color: var(--on);
+  font: 600 19px/1.2 var(--title);
+  overflow-wrap: anywhere;
+}
+
 .top p {
   color: var(--on-soft);
   font-size: 14px;

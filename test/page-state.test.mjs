@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { buildBoard } from "../dist/board.js";
 import {
   agoOf,
+  boardOf,
   canResume,
   chosenGroup,
   closableKeys,
@@ -15,6 +16,7 @@ import {
   splitDecisions,
   tallyOf,
   timeAgo,
+  wayOut,
   withSettled,
 } from "../dist/web/state.js";
 import { input, pr, topic } from "./fake-mac.mjs";
@@ -209,4 +211,83 @@ test("closing several counts each result", () => {
     left: 0,
   });
   assert.equal(countClosings({ ...closings, results: null }).left, 3);
+});
+
+test("the page of a repo has only what is of its topics", () => {
+  const base = input([]);
+  const [data] = base.repos;
+  const half = (repo, slug, topicKey) => ({
+    repo,
+    slug,
+    topic: topicKey,
+    title: slug,
+    status: "open",
+    issue: 1,
+    pr: null,
+    today: "",
+    complete: "",
+    meanwhile: "",
+    revisit: { kind: "signal", text: "x", reason: null },
+    due: false,
+  });
+  const whole = buildBoard({
+    ...base,
+    worktrees: { "acme/widgets": { path: "/w", worktrees: [] } },
+    repos: [
+      {
+        ...data,
+        topics: [
+          topic("list", "in-progress", { prs: [pr({ attention: "ready" })] }),
+          topic("api", "free", { repo: "acme/api" }),
+        ],
+        warnings: 1,
+      },
+      {
+        ...data,
+        repo: "acme/shop",
+        topics: [topic("cart", "free", { repo: "acme/shop" })],
+        concessions: [half("acme/shop", "later", "cart")],
+        pendingStubs: [{ path: "a.ts", consumer: "cart", provider: "pay" }],
+      },
+      { repo: "acme/gone", problem: "No existe." },
+    ],
+  });
+  const state = {
+    ...whole,
+    link: "https://mac.example:4790",
+    names: ["acme/widgets", "acme/shop", "acme/gone"],
+    repos: [],
+  };
+
+  const widgets = boardOf(state, "acme/widgets");
+  assert.deepEqual(ids(widgets.cards), ["list", "api"]);
+  assert.deepEqual(
+    widgets.groups.map(({ key }) => key),
+    ["acme/widgets:shop"],
+  );
+  assert.deepEqual([widgets.concessions, widgets.stubs], [[], []]);
+  assert.deepEqual(
+    widgets.problems.map(({ repo }) => repo),
+    ["acme/api", "acme/widgets"],
+  );
+  assert.equal(widgets.moreWaitingThanWorking, true);
+  assert.equal(widgets.link, "https://mac.example:4790/widgets");
+  assert.deepEqual(widgets.slots, state.slots);
+
+  const shop = boardOf(state, "acme/shop");
+  assert.deepEqual(ids(shop.cards), ["cart"]);
+  assert.deepEqual([shop.concessions.length, shop.stubs.length], [1, 1]);
+  assert.equal(shop.moreWaitingThanWorking, false);
+  assert.deepEqual(
+    boardOf(state, "acme/gone").problems.map(({ text }) => text),
+    ["No existe."],
+  );
+});
+
+test("without a repo in the address it goes to the one it was opened from, or to the first", () => {
+  const names = ["acme/widgets", "acme/shop"];
+  assert.equal(wayOut("/", { names, current: null }), "/widgets");
+  assert.equal(wayOut("/", { names, current: "acme/shop" }), "/shop");
+  assert.equal(wayOut("/shop", { names, current: "acme/widgets" }), null);
+  assert.equal(wayOut("/", { names: [], current: null }), null);
 });

@@ -3,7 +3,9 @@ import { existsSync, fstatSync, ftruncateSync } from "node:fs";
 import { ConfigError, readConfig } from "./config.js";
 import { PackageError } from "./files.js";
 import { LABEL } from "./launch-agent.js";
+import { healthOf } from "./health.js";
 import { messages } from "./messages.js";
+import { openedFrom } from "./opened-from.js";
 import { startPanel, type Panel } from "./server.js";
 
 /** The signals that end it: of the system and of the keyboard. */
@@ -96,12 +98,47 @@ function textOf(error: unknown, port: number): string {
 }
 
 /**
+ * Tells where the panel is, if what has the port is the panel: then there is nothing to start.
+ * @param env - Where the settings are.
+ * @param port - The port that was wanted.
+ * @returns Whether it was.
+ */
+async function isOpenAlready(
+  env: NodeJS.ProcessEnv,
+  port: number,
+): Promise<boolean> {
+  // NOTE: launchd has to see that its own could not start, to try again later.
+  if (env.XPC_SERVICE_NAME === LABEL) return false;
+  if ((await healthOf(port)) === null) return false;
+  await tellAddress(env, port, messages.server.alreadyOpen);
+
+  return true;
+}
+
+/**
+ * Tells the address of the panel: that of the repo it is opened from, if it is of one.
+ * @param env - Where the settings are.
+ * @param port - Where it listens.
+ * @param textFor - What to say with the address.
+ */
+async function tellAddress(
+  env: NodeJS.ProcessEnv,
+  port: number,
+  textFor: (url: string) => string,
+): Promise<void> {
+  const { path, isUnknown } = await openedFrom(env);
+  if (isUnknown) process.stderr.write(`${messages.server.notAdded}\n`);
+  process.stdout.write(`${textFor(`http://127.0.0.1:${port}${path}`)}\n`);
+}
+
+/**
  * Runs the panel until a signal ends it, or its runtime is removed.
  * @param env - The environment.
  * @param port - The port, instead of the one of the settings.
  * @param version - Of this package.
  * @param runtime - What runs it.
- * @returns The exit code: 1 if it could not start or has to be started again, and says why.
+ * @returns The exit code: 0 also if the panel was already open, and says where; 1 if it could
+ *   not start or has to be started again, and says why.
  * @throws Error if it could not for a reason nobody expects.
  * @example process.exitCode = await serve(process.env, undefined, "0.1.0")
  */
@@ -118,14 +155,16 @@ export async function serve(
     wanted = port ?? readConfig(env).port;
     panel = await startPanel({ env, port: wanted, version });
   } catch (error) {
-    process.stderr.write(`${textOf(error, wanted)}\n`);
+    const text = textOf(error, wanted);
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "EADDRINUSE" && (await isOpenAlready(env, wanted))) return 0;
+    process.stderr.write(`${text}\n`);
 
     return 1;
   }
 
   const ended = signalled();
-  const url = `http://127.0.0.1:${panel.port}`;
-  process.stdout.write(`${messages.server.listening(url)}\n`);
+  await tellAddress(env, panel.port, messages.server.listening);
   const problem = await Promise.race([ended, removed(runtime)]);
   if (problem) process.stderr.write(`${problem}\n`);
   await panel.stop();

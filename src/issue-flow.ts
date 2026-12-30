@@ -53,6 +53,11 @@ const EXACT =
 
 const LIMITS = { timeoutMs: 120_000, maxBytes: 4_000_000 };
 
+const GIT_LIMITS = { timeoutMs: 10_000, maxBytes: 1_000_000 };
+
+/** Where a repo pins its tools. */
+const RUNNER = ".agents/runner.json";
+
 /** Only the user's. */
 const OWN_FOLDER = 0o700;
 
@@ -92,21 +97,18 @@ export function isBefore(version: string, first: string): boolean {
 }
 
 /**
- * The version a repo pins.
- * @param repo - Its name, for the user.
- * @param path - Its checkout.
+ * The version a `runner.json` pins.
+ * @param repo - The name of its repo, for the user.
+ * @param text - What it has.
  * @returns The version, or what is wrong. Its `runner` does not matter here.
  */
-function pinnedVersion(
+function versionIn(
   repo: string,
-  path: string,
+  text: string,
 ): { version: string } | FlowProblem {
-  const file = join(path, ".agents", "runner.json");
-  if (!existsSync(file)) return { problem: messages.repos.noRunner(repo) };
-
   let data: unknown;
   try {
-    data = JSON.parse(readFileSync(file, "utf8"));
+    data = JSON.parse(text);
   } catch {
     return { problem: messages.repos.badRunner(repo) };
   }
@@ -120,6 +122,71 @@ function pinnedVersion(
   return isBefore(version, OLDEST)
     ? { problem: messages.repos.oldFlow(repo, version, OLDEST) }
     : { version };
+}
+
+/**
+ * Whether `git pull` would bring a version that can be used: the branch lacks commits of the
+ * one it follows, as far as git knows, and the file there is good and not changed here.
+ * @param repo - Its name.
+ * @param path - Its checkout.
+ * @param programs - How to find and run git.
+ * @returns False also if git cannot tell.
+ */
+async function isBehind(
+  repo: string,
+  path: string,
+  programs: Programs,
+): Promise<boolean> {
+  const git = programs.find("git");
+  if (git === null) return false;
+  const [status, missing, file] = await Promise.all(
+    [
+      ["status", "--porcelain", "--", RUNNER],
+      ["rev-list", "--count", "HEAD..@{upstream}"],
+      ["show", `@{upstream}:${RUNNER}`],
+    ].map(async (args) =>
+      run(git, args, { cwd: path, env: programs.env, ...GIT_LIMITS }),
+    ),
+  );
+
+  return (
+    status?.code === 0 &&
+    status.stdout.trim() === "" &&
+    missing?.code === 0 &&
+    Number(missing.stdout) > 0 &&
+    file?.code === 0 &&
+    "version" in versionIn(repo, file.stdout)
+  );
+}
+
+/**
+ * The version a repo pins.
+ * @param repo - Its name, for the user.
+ * @param path - Its checkout.
+ * @param programs - How to find and run git.
+ * @returns The version, or what is wrong.
+ */
+async function pinnedVersion(
+  repo: string,
+  path: string,
+  programs: Programs,
+): Promise<{ version: string } | FlowProblem> {
+  const file = join(path, RUNNER);
+  let found: { version: string } | FlowProblem = {
+    problem: messages.repos.noRunner(repo),
+  };
+
+  try {
+    found = versionIn(repo, readFileSync(file, "utf8"));
+  } catch {
+    if (existsSync(file)) found = { problem: messages.repos.badRunner(repo) };
+  }
+
+  if ("version" in found) return found;
+
+  return (await isBehind(repo, path, programs))
+    ? { problem: messages.repos.behind(repo) }
+    : found;
 }
 
 /**
@@ -366,7 +433,7 @@ export async function issueFlow(
   path: string,
   programs: Programs,
 ): Promise<IssueFlow | FlowProblem> {
-  const pinned = pinnedVersion(repo, path);
+  const pinned = await pinnedVersion(repo, path, programs);
   if ("problem" in pinned) return pinned;
   const { version } = pinned;
 

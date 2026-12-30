@@ -46,14 +46,24 @@ function refuse(text: string): number {
   return BAD_USAGE;
 }
 
+/** The options that are only of some command. */
+interface Flags {
+  /** Only for `serve`. */
+  port?: string;
+  /** Only for `link`, as `repo`, which does not go with it. */
+  off?: boolean;
+  repo?: string;
+}
+
 /** What the commands need besides `serve`. */
 const COMMAND = { env: process.env, ...TERMINAL };
 
 /** The commands other than `serve`, by their words. */
-const COMMANDS: Partial<Record<string, (isOff: boolean) => Promise<number>>> = {
+const COMMANDS: Partial<Record<string, (flags: Flags) => Promise<number>>> = {
   "app install": async () => manageApp("install", process.env, version()),
   "app remove": async () => manageApp("remove", process.env, version()),
-  link: async (isOff) => link(isOff, COMMAND),
+  link: async ({ off = false, repo }) =>
+    link(off, { ...COMMAND, ...(repo !== undefined && { repo }) }),
   "service install": async () => service("install", COMMAND),
   "service remove": async () => service("remove", COMMAND),
   "service status": async () => service("status", COMMAND),
@@ -63,21 +73,17 @@ const COMMANDS: Partial<Record<string, (isOff: boolean) => Promise<number>>> = {
  * Whether what was asked is not a command, or has an option of another one.
  * @param words - The words of the command.
  * @param flags - The options.
- * @param flags.port - Only for `serve`.
- * @param flags.off - Only for `link`.
  * @returns True if so.
  */
-function isMisused(
-  words: string,
-  flags: { port?: string; off?: boolean },
-): boolean {
+function isMisused(words: string, flags: Flags): boolean {
   const isKnown =
     words === "" || words === "serve" || Object.hasOwn(COMMANDS, words);
 
   return (
     !isKnown ||
     (flags.port !== undefined && words !== "serve") ||
-    (flags.off === true && words !== "link")
+    (flags.off === true && (words !== "link" || flags.repo !== undefined)) ||
+    (flags.repo !== undefined && words !== "link")
   );
 }
 
@@ -98,6 +104,7 @@ async function run(args: string[]): Promise<number> {
         version: { type: "boolean" },
         port: { type: "string" },
         off: { type: "boolean" },
+        repo: { type: "string" },
       },
     });
   } catch {
@@ -115,7 +122,7 @@ async function run(args: string[]): Promise<number> {
   }
 
   const command = COMMANDS[words];
-  if (command !== undefined) return command(flags.off ?? false);
+  if (command !== undefined) return command(flags);
 
   const port = flags.port === undefined ? undefined : portOf(flags.port);
   if (port === null) return refuse(messages.server.badPort);

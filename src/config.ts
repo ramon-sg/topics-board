@@ -21,6 +21,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { REPO } from "./address.js";
 import { reasonOf } from "./errno.js";
 import { isObject } from "./json.js";
 import { tryLock } from "./lock.js";
@@ -50,10 +51,17 @@ export interface Config {
   repos: Record<string, RepoConfig>;
   /** Why each repo that cannot be used is not in `repos`, by `owner/name`, for the user. */
   repoProblems: Record<string, string>;
+  /** Every `owner/name` of the file in its order, also those that cannot be used. */
+  names: string[];
+  /** The repo the panel was last opened from, which `/` goes to; null if it is not in `repos`. */
+  current: string | null;
 }
 
 /** The settings that are changed from here: all but the repos. */
-export type Settings = Omit<Config, "repos" | "repoProblems">;
+export type Settings = Omit<
+  Config,
+  "repos" | "repoProblems" | "names" | "current"
+>;
 
 /** The file cannot be used as it is; the message says why. */
 export class ConfigError extends Error {}
@@ -270,13 +278,16 @@ function reposOf(
   value: unknown,
   env: NodeJS.ProcessEnv,
   refuse: Refuse,
-): Pick<Config, "repos" | "repoProblems"> {
+): Omit<Config, keyof Settings | "current"> {
   if (!isObject(value)) return refuse("repos", messages.expected.object);
   const repos: Array<[string, RepoConfig]> = [];
   const problems: Array<[string, string]> = [];
+  const names: string[] = [];
   for (const [key, entry] of Object.entries(value)) {
     if (repoKey(value, key) !== key) continue;
     try {
+      if (!REPO.test(key)) refuse("repos", messages.expected.repo(key));
+      names.push(key);
       repos.push([key, repoOf(key, entry, env, refuse)]);
     } catch (error) {
       if (!(error instanceof ConfigError)) throw error;
@@ -287,6 +298,7 @@ function reposOf(
   return {
     repos: Object.fromEntries(repos),
     repoProblems: Object.fromEntries(problems),
+    names,
   };
 }
 
@@ -320,7 +332,10 @@ function configOf(
     tailscale = DEFAULTS.tailscale,
     startAtLogin = DEFAULTS.startAtLogin,
     repos = {},
+    current,
   } = data;
+
+  const known = reposOf(repos, env, refuse);
 
   return {
     slots: integer(slots, "slots", [1, MAX_SLOTS], refuse),
@@ -328,7 +343,9 @@ function configOf(
     terminal: oneOf(terminal, "terminal", TERMINALS, refuse),
     tailscale: flag(tailscale, "tailscale", refuse),
     startAtLogin: flag(startAtLogin, "startAtLogin", refuse),
-    ...reposOf(repos, env, refuse),
+    ...known,
+    // NOTE: only where to go first, so a wrong one is no reason to refuse the file.
+    current: known.names.find((name) => name === current) ?? null,
   };
 }
 
@@ -439,12 +456,14 @@ async function locked<T>(file: string, body: () => T): Promise<T> {
  */
 export async function updateConfig(
   env: NodeJS.ProcessEnv,
-  change: Partial<Settings>,
+  change: Partial<Settings & Pick<Config, "current">>,
 ): Promise<Config> {
   const file = boardFile(env);
   const settings = Object.fromEntries(
     Object.entries(change).filter(
-      ([key, value]) => Object.hasOwn(DEFAULTS, key) && value !== undefined,
+      ([key, value]) =>
+        (Object.hasOwn(DEFAULTS, key) || key === "current") &&
+        value !== undefined,
     ),
   );
 

@@ -211,8 +211,11 @@ test("only known methods and addresses, and never a path of the disk", async (co
     ["GET /index.html", 404],
     ["GET //evil.example/", 404],
     ["GET http://evil.example/", 404],
-    ["GET /constructor", 404],
-    ["GET /__proto__", 404],
+    ["GET /api", 404],
+    ["GET /api/widgets", 404],
+    ["GET /favicon.ico", 404],
+    ["GET /acme/widgets/more", 404],
+    ["POST /widgets", 405, "GET, HEAD"],
     ["GET /api/topics/%E0%A4%A/decisions", 404],
     ["GET /api/topics/acme/widgets:list/decisions", 404],
     ["GET /api/topics/nope/decisions", 404],
@@ -223,6 +226,44 @@ test("only known methods and addresses, and never a path of the disk", async (co
     assert.equal(answer.headers.allow, allow, start);
     assertSafe(answer);
     assert.equal(typeof JSON.parse(answer.body).error, "string");
+  }
+});
+
+test("each repo has its page, whose icon keeps its name and its address", async (context) => {
+  const p = await panel(context);
+
+  for (const path of ["/widgets", "/Widgets/", "/acme/widgets"]) {
+    const page = await p.raw(`GET ${path}`, [p.local]);
+    assert.equal(page.status, 200, path);
+    assertSafe(page);
+    assert.match(
+      page.body,
+      /href="\/manifest\.webmanifest\?repo=acme%2Fwidgets"/u,
+    );
+    assert.match(page.body, /web-app-title" content="widgets"/u);
+  }
+
+  const own = await p.raw("GET /manifest.webmanifest?repo=acme%2Fwidgets", [
+    p.local,
+  ]);
+  const { name, start_url: start, icons } = JSON.parse(own.body);
+  assert.deepEqual([name, start, icons.length], ["widgets", "/widgets", 3]);
+  for (const query of ["", "?repo=acme%2Fnope", "?repo=%3Cb%3E"]) {
+    const { body } = await p.raw(`GET /manifest.webmanifest${query}`, [
+      p.local,
+    ]);
+    assert.equal(JSON.parse(body).start_url, "/", query);
+  }
+});
+
+test("a repo that is not in the panel is not found, and the page comes to say it", async (context) => {
+  const p = await panel(context);
+  for (const path of ["/nope", "/acme/nope", "/constructor", "/__proto__"]) {
+    const page = await p.raw(`GET ${path}`, [p.local]);
+    assert.equal(page.status, 404, path);
+    assert.match(page.body, /^<!doctype html>/u);
+    assert.doesNotMatch(page.body, /nope/u);
+    assertSafe(page);
   }
 });
 
@@ -364,6 +405,7 @@ test("a repo that fails keeps its last reading, with the problem and its time", 
   assert.deepEqual(json.problems, [
     {
       repo: "acme/widgets",
+      tellIn: ["acme/widgets"],
       unread: true,
       text: "No se pudo leer acme/widgets en (ruta).",
     },

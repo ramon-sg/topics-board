@@ -2,6 +2,7 @@
  * @file What the page shows and what it works out from the data, without touching the page:
  * everything here is pure.
  */
+import { pathOfRepo, repoAt } from "../src/address.js";
 import type { BoardGroup, Card } from "../src/board.js";
 import type { Decision, Decisions } from "../src/decisions.js";
 import type { State } from "../src/reader.js";
@@ -77,7 +78,10 @@ export interface Settled {
 
 /** Everything the page is made of. */
 export interface View {
+  /** Only what is of the repo that is seen. */
   board: PageState;
+  /** The repo that is seen; null if there is none. */
+  repo: string | null;
   /** The time, in milliseconds. */
   now: number;
   /** The key of the chosen group; null for all. */
@@ -145,6 +149,91 @@ export function agoOf(card: Card, view: Pick<View, "board" | "now">): string {
   const since = Math.max(0, view.now - Date.parse(view.board.readAt));
 
   return `, ${timeAgo(card.ageMs + since)}`;
+}
+
+/**
+ * Where the page goes when it is opened without a repo: to the one the panel was last opened
+ * from, or to the first.
+ * @param path - The address of the page.
+ * @param board - What was read.
+ * @returns The address; null if it stays.
+ */
+export function wayOut(
+  path: string,
+  board: Pick<PageState, "names" | "current">,
+): string | null {
+  const { names, current } = board;
+  const repo = current ?? names[0];
+
+  return path !== "/" || repo === undefined ? null : pathOfRepo(repo, names);
+}
+
+/**
+ * The repo of the address of the page.
+ * @param path - It.
+ * @param board - What was read.
+ * @returns Its name; null if it is of none.
+ */
+export function seenRepo(
+  path: string,
+  board: Pick<PageState, "names">,
+): string | null {
+  return repoAt(path, board.names);
+}
+
+/**
+ * Leaves in a board only what is of a repo. Its topics are those it lists, also the ones that
+ * are worked in another repo. The slots are of the whole Mac, so they stay.
+ * @param board - What was read.
+ * @param repo - Its name.
+ * @returns The board of that repo.
+ */
+export function boardOf(board: PageState, repo: string): PageState {
+  const cards = board.cards.filter(({ mainRepo }) => mainRepo === repo);
+  const start = `${repo}:`.toLowerCase();
+
+  /**
+   * Whether something half done is of the repo: it is there or it is of one of its topics.
+   * @param where - The repo that has it.
+   * @param keys - The topics it names.
+   * @returns True if so.
+   */
+  const isOwn = (where: string, ...keys: string[]): boolean =>
+    where === repo || keys.some((key) => key.toLowerCase().startsWith(start));
+
+  const { link } = board;
+
+  return {
+    ...board,
+    cards,
+    groups: board.groups.filter((group) => group.repo === repo),
+    concessions: board.concessions.filter((one) =>
+      isOwn(one.repo, one.topic.key),
+    ),
+    stubs: board.stubs.filter((one) =>
+      isOwn(one.repo, one.consumer.key, one.provider.key),
+    ),
+    problems: board.problems.filter(({ tellIn }) => tellIn.includes(repo)),
+    repos: board.repos.filter((one) => one.repo === repo),
+    moreWaitingThanWorking:
+      cards.filter(({ reason }) => reason === "ready").length >
+      cards.filter(({ section }) => section === "working").length,
+    link: link && new URL(pathOfRepo(repo, board.names), link).href,
+  };
+}
+
+/**
+ * Whether the repo that is seen was never read and nothing says why: its first read goes on.
+ * @param view - What the page shows.
+ * @returns True if so.
+ */
+export function isFirstRead(view: Pick<View, "board">): boolean {
+  const { repos, problems } = view.board;
+
+  return (
+    repos.some(({ readAt }) => readAt === null) &&
+    !problems.some(({ unread }) => unread)
+  );
 }
 
 /**

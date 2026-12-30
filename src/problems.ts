@@ -6,6 +6,8 @@ import type { BoardInput, Listed } from "./places.js";
 /** Something to look at in a repo. */
 export interface BoardProblem {
   repo: string;
+  /** The repos whose panel tells it: itself, or those with topics that are worked there. */
+  tellIn: string[];
   /** Whether nothing of the repo could be read. */
   unread: boolean;
   text: string;
@@ -47,6 +49,13 @@ function withoutWorktrees(
     .filter((repo) => input.worktrees[repo] === undefined)
     .map((repo) => ({
       repo,
+      tellIn: [
+        ...new Set(
+          topics
+            .filter((one) => one.repo === repo)
+            .map(({ data }) => data.repo),
+        ),
+      ],
       unread: false,
       text: (input.config.repos[repo] === undefined
         ? notInSettings
@@ -65,13 +74,27 @@ export function problemsOf(
   input: BoardInput,
   topics: readonly Listed[],
 ): BoardProblem[] {
+  const { names } = input.config;
   const settings = Object.entries(input.config.repoProblems).map(
-    ([repo, text]) => ({ repo, unread: true, text }),
+    ([repo, text]) => ({
+      repo,
+      // NOTE: one whose name is wrong has no page, so the others tell it.
+      tellIn: names.includes(repo) ? [repo] : names,
+      unread: true,
+      text,
+    }),
   );
 
   const unread = input.repos.flatMap((data) =>
     "problem" in data
-      ? [{ repo: data.repo, unread: true, text: data.problem }]
+      ? [
+          {
+            repo: data.repo,
+            tellIn: [data.repo],
+            unread: true,
+            text: data.problem,
+          },
+        ]
       : [],
   );
 
@@ -84,16 +107,21 @@ export function problemsOf(
       ...rejected.slice(0, 1).map((at) => leftOut(rejected.length, at)),
       ...(problems > 0 ? [badTopics(problems)] : []),
       ...(warnings > 0 ? [warned(warnings)] : []),
-    ].map((text) => ({ repo, unread: false, text }));
+    ].map((text) => ({ repo, tellIn: [repo], unread: false, text }));
   });
 
   const told = new Set(
     [...settings, ...unread].map(({ repo }) => repo.toLowerCase()),
   );
 
-  const unknown = withoutWorktrees(input, topics).filter(
-    ({ repo }) => !told.has(repo.toLowerCase()),
-  );
+  // NOTE: a repo that already tells why it fails says it once, but the others need it too.
+  const unknown = withoutWorktrees(input, topics)
+    .map((one) =>
+      told.has(one.repo.toLowerCase())
+        ? { ...one, tellIn: one.tellIn.filter((repo) => repo !== one.repo) }
+        : one,
+    )
+    .filter(({ tellIn }) => tellIn.length > 0);
 
   return [...settings, ...unread, ...unknown, ...read].map((one) => ({
     ...one,

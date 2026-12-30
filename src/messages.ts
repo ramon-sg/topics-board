@@ -10,10 +10,11 @@ Comandos:
   serve [--port <n>]  Abre el panel en este equipo, en el puerto de board.json.
   app install         Arma la app para Mac y la deja en ~/Applications.
   app remove          Borra la app y sus datos.
-  link [--off]        Publica el panel en tu red de Tailscale y muestra su dirección y un QR.
-                      Con --off deja de publicarlo.
-  service install     El panel arranca solo con la sesión de este Mac.
-  service remove      Quita ese arranque.
+  link                Publica el panel en tu red de Tailscale y muestra la dirección de cada
+                      repo y un QR. Con --repo <dueño/nombre>, solo la de ese repo.
+  link --off          Deja de publicarlo.
+  service install     Lo deja en segundo plano: arranca ahora y con la sesión de este Mac.
+  service remove      Lo detiene y quita ese arranque.
   service status      Dice cómo va.
 
 Opciones:
@@ -45,7 +46,9 @@ Opciones:
     noFolder: (repo: string): string =>
       `No existe la carpeta de ${repo}. Corrige su «path» en board.json.`,
     noRunner: (repo: string): string =>
-      `${repo} no tiene .agents/runner.json. Créalo con agent-kitchen apply en ese repo.`,
+      `${repo} no tiene .agents/runner.json en este Mac. Si ya está en GitHub, corre git pull en ese repo; si no, créalo con agent-kitchen apply.`,
+    behind: (repo: string): string =>
+      `Tu copia de ${repo} está atrasada. Corre git pull en ese repo.`,
     badRunner: (repo: string): string =>
       `El .agents/runner.json de ${repo} no fija una versión exacta de @ramon-sg/issue-flow. Arréglalo con agent-kitchen apply en ese repo.`,
     oldFlow: (repo: string, version: string, oldest: string): string =>
@@ -148,9 +151,14 @@ Opciones:
   server: {
     runtimeGone: (file: string): string =>
       `Ya no está ${file}, con lo que corre el panel; quizás lo quitó una actualización. El panel se cierra para abrirse con el nuevo. Si no vuelve solo, ábrelo otra vez.`,
-    listening: (url: string): string => `Panel en ${url}`,
+    listening: (url: string): string =>
+      `Panel en ${url}\nPara cerrarlo: Ctrl-C.`,
+    alreadyOpen: (url: string): string =>
+      `El panel ya está abierto: ${url}\nEs el mismo para todos tus repos. Si lo abriste en otra terminal, se cierra con ella.`,
+    notAdded:
+      "Este repo no está en el panel. Súmalo con npx agent-kitchen apply.",
     portBusy: (port: number): string =>
-      `El puerto ${port} está ocupado. Si el panel ya está abierto, úsalo en http://127.0.0.1:${port}. Si es otro programa, ciérralo o cambia «port» en board.json.`,
+      `El puerto ${port} está ocupado por otro programa. Ciérralo o cambia «port» en board.json.`,
     noListen: (port: number, code: string): string =>
       `No se pudo abrir el panel en el puerto ${port} (${code}). Cambia «port» en board.json.`,
     incomplete: (file: string): string =>
@@ -263,6 +271,9 @@ Opciones:
     later:
       "Queda activado: si el panel está abierto, se publicará solo cuando se pueda. Para desactivarlo: topics-board link --off.",
     done: (url: string): string => `Panel en ${url}`,
+    doneFor: (repo: string, url: string): string => `${repo} en ${url}`,
+    unknownRepo: (repo: string): string =>
+      `${repo} no está en el panel. Súmalo con agent-kitchen apply en ese repo.`,
     howTo:
       "Ábrelo en el teléfono, con Tailscale encendido y tu misma cuenta. En el iPhone: Compartir y «Agregar a inicio».",
     notRunning:
@@ -323,8 +334,8 @@ ${
 ${said}
 Más`
 } en ${log}`,
-    installed: (version: string, url: string): string =>
-      `Listo: topics-board ${version} arranca con tu sesión y ya responde en ${url}`,
+    installed: (version: string, port: number, page: string): string =>
+      `Listo: topics-board ${version} arranca con tu sesión y ya responde en http://127.0.0.1:${port}${page}`,
     versioned: (names: string[]): string =>
       `Solo se encontró en una carpeta de su versión: ${names.join(", ")}. Si lo actualizas, corre otra vez topics-board service install.`,
     missing: (names: string[]): string =>
@@ -364,6 +375,8 @@ Más`
       `uno de estos: ${values.map((value) => `"${value}"`).join(", ")}`,
     boolean: "true o false",
     object: "un objeto",
+    repo: (key: string): string =>
+      `un objeto con cada repo por su nombre completo, como "acme/widgets", y no "${key}"`,
     path: "una ruta absoluta o que empiece con ~/",
   },
 };

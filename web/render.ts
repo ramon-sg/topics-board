@@ -1,12 +1,14 @@
 /** @file The page, from the data to HTML. Everything here is pure and escapes through `html`. */
 import type { BoardConcession, BoardStub, Card } from "../src/board.js";
 import { html, withCode, type Html } from "./html.js";
+import { renderRepo } from "./repos.js";
 import {
   cardsOf,
   closableKeys,
   FILTERS,
   filterOf,
   listedCards,
+  isFirstRead,
   sectionCards,
   splitGroups,
   TABS,
@@ -16,6 +18,11 @@ import {
 } from "./state.js";
 import { texts } from "./texts.js";
 import { button, renderTicket, shortRepo, statusOf } from "./topic.js";
+
+/** The arrow of what opens a sheet to choose. */
+const ARROW = html`<svg viewBox="0 0 24 24" aria-hidden="true">
+  <path d="m6 9 6 6 6-6" />
+</svg>`;
 
 /** How many things half done are shown at first. */
 const FIRST_HALVES = 3;
@@ -135,28 +142,26 @@ export function renderGroups(view: View): Html {
       data-do="groups"
       aria-haspopup="dialog"
     >
-      ${renderProgress(chosen?.title ?? all, cardsOf(view))}<svg
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-      >
-        <path d="m6 9 6 6 6-6" />
-      </svg>
+      ${renderProgress(chosen?.title ?? all, cardsOf(view))}${ARROW}
     </button>
     ${[{ key: null, title: all }, ...shown].map((group) => renderGroupCard(view, group))}
     ${(isLong || finished.length > 0) && html`<button type="button" class="g rest" data-do="groups" data-on="rest" aria-haspopup="dialog">${isLong ? more(groups.length) : moreFinished(finished.length)}</button>`}`;
 }
 
 /**
- * The title of the page and how many slots are taken.
+ * The title of the page and how many slots are left.
  * @param view - What the page shows.
  * @returns It.
  */
 export function renderTop(view: View): Html {
-  const { waiting, nothing, slots } = texts.top;
+  const { waiting, nothing, slots, loading } = texts.top;
   const { used, total } = view.board.slots;
   const { length } = sectionCards(view, "yours");
 
-  return html`<h1>${length === 0 ? nothing : waiting(length)}</h1>
+  const none = isFirstRead(view) ? loading : nothing;
+
+  return html`${renderRepo(view.repo)}
+    <h1>${length === 0 ? none : waiting(length)}</h1>
     <p>${slots(used, total)}</p>`;
 }
 
@@ -194,10 +199,9 @@ export function renderOffline(
  * @returns It; nothing if everything was read.
  */
 export function renderNotices(view: View): Html {
-  const { unread, stale, settings } = texts.problems;
+  const { stale, settings } = texts.problems;
   const { problems, repos, settingsProblem } = view.board;
   const lost = problems.filter((problem) => problem.unread);
-  const names = new Set(lost.map(({ repo }) => repo));
 
   /**
    * From when is what is shown of a repo.
@@ -220,10 +224,7 @@ export function renderNotices(view: View): Html {
   ${
     lost.length > 0 &&
     html`<div class="notice">
-      <h2>${unread(names.size)}</h2>
-      <ul>
-        ${lost.map(({ repo, text }) => html`<li>${withCode(text)}${since(repo)}</li>`)}
-      </ul>
+      ${lost.map(({ repo, text }) => html`<p>${withCode(text)}${since(repo)}</p>`)}
     </div>`
   }`;
 }
@@ -253,6 +254,8 @@ function waitingFirst(view: View): Item[] {
  * @returns How to have some, or that they could not be read.
  */
 function emptyText(view: View): string {
+  if (isFirstRead(view)) return texts.top.firstRead;
+
   return view.board.problems.some(({ unread }) => unread)
     ? texts.unreadTopics
     : texts.noTopics;

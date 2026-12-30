@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,3 +62,10 @@ await Promise.all([
     target: "node20",
   }),
 ]);
+
+// NOTE: `tsc` leaves the modules of `src` right in `dist`, beside this folder.
+for (const name of readdirSync(join(ROOT, "dist", "web"))) {
+  const file = join(ROOT, "dist", "web", name);
+  const text = readFileSync(file, "utf8");
+  writeFileSync(file, text.replaceAll('from "../src/', 'from "../'));
+}

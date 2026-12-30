@@ -1,6 +1,7 @@
 // Tests of `issueFlow`, with a false installer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -271,4 +272,44 @@ test("without any program it says which one is missing", async (context) => {
 
   assert.match(flow.problem, /«npm»/);
   assert.deepEqual(s.installs(), []);
+});
+
+test("a checkout that lacks commits is told to pull; one changed here is not", async (context) => {
+  const s = sandbox(context);
+  const programs = {
+    ...s.programs,
+    find: (name) => (name === "git" ? "git" : s.programs.find(name)),
+  };
+  const path = s.repo("widgets", "");
+  const file = join(path, ".agents", "runner.json");
+  const good = readFileSync(file, "utf8");
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args],
+      { cwd: path },
+    );
+  const commit = (text) => {
+    writeFileSync(file, text);
+    git("add", "-A");
+    git("commit", "-qm", "x");
+  };
+  const problem = async () =>
+    (await issueFlow("acme/widgets", path, programs)).problem;
+
+  git("init", "-q", "-b", "main");
+  commit(good.replace("0.10.0", "0.9.0"));
+  assert.match(await problem(), /usa issue-flow 0\.9\.0/);
+  git("switch", "-qc", "ahead");
+  commit(good);
+  git("switch", "-q", "main");
+  git("branch", "-q", "--set-upstream-to=ahead");
+  assert.match(await problem(), /está atrasada\. Corre git pull/);
+
+  writeFileSync(file, "{");
+  assert.match(await problem(), /no fija una versión exacta/);
+  git("checkout", "-q", "--", ".");
+  git("merge", "-q", "--ff-only", "ahead");
+  renameSync(file, `${file}.gone`);
+  assert.match(await problem(), /no tiene \.agents\/runner\.json/);
 });

@@ -56,6 +56,8 @@ for (const args of [
   ["app", "install", "--port", "5000"],
   ["link", "more"],
   ["serve", "--off"],
+  ["serve", "--repo", "acme/widgets"],
+  ["link", "--off", "--repo", "acme/widgets"],
   ["service"],
   ["service", "nope"],
   ["service", "status", "--port", "5000"],
@@ -215,6 +217,60 @@ test("with Tailscale down the panel works, and is published when it starts", asy
   child.kill("SIGTERM");
   assert.equal(await ended, 0);
   assert.ok(t.serve().TCP[port].HTTP);
+});
+
+test("each repo gets its own address: the first opens the panel and the next finds it open", async (context) => {
+  const s = mac(context);
+  s.script("tailscale", "exit 1");
+  const home = join(s.tmp, "home");
+  const file = join(home, ".config", "agent-kitchen", "board.json");
+  const other = createServer();
+  await new Promise((done) => other.listen(0, "127.0.0.1", done));
+  const { port } = other.address();
+  await new Promise((done) => other.close(done));
+  mkdirSync(dirname(file), { recursive: true });
+  for (const name of ["shop", "site", "new"]) {
+    mkdirSync(join(s.tmp, name, "docs", "topics"), { recursive: true });
+  }
+
+  const repos = Object.fromEntries(
+    ["shop", "site"].map((name) => [
+      `acme/${name}`,
+      { path: join(s.tmp, name) },
+    ]),
+  );
+  writeFileSync(file, JSON.stringify({ port, repos }));
+  const open = (cwd) => {
+    const child = spawn(
+      process.execPath,
+      [join(ROOT, "dist/cli.js"), "serve"],
+      { cwd, env: { HOME: home, PATH: `${s.bin}:/usr/bin:/bin` } },
+    );
+    const run = { child, out: "", err: "" };
+    context.after(() => child.kill("SIGKILL"));
+    child.stdout.on("data", (chunk) => (run.out += chunk));
+    child.stderr.on("data", (chunk) => (run.err += chunk));
+    run.end = new Promise((done) => child.on("close", done));
+    return run;
+  };
+  const current = () => JSON.parse(readFileSync(file, "utf8")).current;
+
+  const first = open(join(s.tmp, "shop", "docs"));
+  await until(async () => first.out.includes("Ctrl-C"), 10_000);
+  assert.ok(first.out.startsWith(`Panel en http://127.0.0.1:${port}/shop\n`));
+  assert.equal(current(), "acme/shop");
+
+  const second = open(join(s.tmp, "site"));
+  assert.equal(await second.end, 0);
+  assert.ok(
+    second.out.includes(`ya está abierto: http://127.0.0.1:${port}/site`),
+  );
+  assert.equal(current(), "acme/site");
+
+  const unknown = open(join(s.tmp, "new"));
+  assert.equal(await unknown.end, 0);
+  assert.match(unknown.err, /no está en el panel.*agent-kitchen apply/u);
+  assert.equal(current(), "acme/site");
 });
 
 test("when an upgrade removes its runtime the panel ends, to be started again", async (context) => {

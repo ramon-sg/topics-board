@@ -24,14 +24,12 @@ export const texts = {
     waiting: (count: number): string =>
       plural(count, "tema te espera", "temas te esperan"),
     nothing: "Nada te espera",
-    loading: "Leyendo tus repos",
+    loading: "Leyendo los temas",
     noBoard: "No se pudo leer el panel",
     slots: (used: number, total: number): string =>
-      `${used} de ${total} en curso, ${
-        used < total
-          ? plural(total - used, "lugar libre", "lugares libres")
-          : "cupo completo"
-      }`,
+      used < total
+        ? `${total - used} de ${plural(total, "lugar libre", "lugares libres")} en este Mac`
+        : "Cupo completo en este Mac",
     firstRead: "La primera vez puede tardar un minuto.",
   },
   refresh: {
@@ -73,7 +71,11 @@ export const texts = {
   },
   noTopics:
     "Todavía no hay temas. Escríbelos en un repo con la skill topics, o suma uno que ya los tenga con issue-flow topics register.",
-  unreadTopics: "Cuando se pueda leer un repo, sus temas aparecen aquí.",
+  unreadTopics: "Cuando se pueda leer este repo, sus temas aparecen aquí.",
+  repos: {
+    missing: "Este repo no está en el panel",
+    missingHelp: "Para sumarlo, corre `npx agent-kitchen apply` en ese repo.",
+  },
   groups: {
     label: "Grupos",
     all: "Todos los grupos",
@@ -225,13 +227,10 @@ export const texts = {
     gone: "Esto ya no está a medias.",
   },
   problems: {
-    unread: (count: number): string =>
-      count === 1
-        ? "Un repo no se pudo leer"
-        : `${count} repos no se pudieron leer`,
+    unread: "No se pudo leer este repo",
     stale: (time: string): string => `Se muestra lo de las ${time}.`,
     settings: "Los ajustes no se pudieron leer",
-    warnings: "Avisos de los repos",
+    warnings: "Avisos del repo",
   },
   sheet: {
     close: "Cerrar esta ficha",
@@ -288,7 +287,7 @@ export const texts = {
     less: "Uno menos",
     more: "Uno más",
     slotsHelp:
-      "Suma los de todos los grupos. Si bajas el número, lo que ya está en curso sigue.",
+      "Suma los de todos los repos de este Mac. Si bajas el número, lo que ya está en curso sigue.",
     phone: "Abrir desde el teléfono",
     copy: "Copiar enlace",
     copied: "Enlace copiado",
@@ -302,13 +301,14 @@ export const texts = {
     terminals: { auto: "Automático", cmux: "cmux", default: "Terminal" },
     terminalHelp:
       "Automático usa cmux si está abierto y, si no, la terminal por defecto del Mac.",
-    permissions: "Permisos en cada repo",
+    permissions: "Permisos en este repo",
     modes: { auto: "Automático", free: "Libre" },
     permissionsHelp:
       "Automático deja trabajar a Claude con los límites del repo. Libre no pregunta nada ni tiene límites.",
     permissionsHow:
       'Por seguridad no se cambia desde aquí. En el archivo de ajustes, escribe `"permissions": "auto"` o `"free"` en ese repo.',
     noRepos: "No hay repos en los ajustes.",
+    badRepo: "Lo que dicen los ajustes de este repo tiene un error.",
     stored:
       "Se guarda en este Mac, en `~/.config/agent-kitchen/board.json`. No va a ningún repo.",
   },
