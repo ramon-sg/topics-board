@@ -36,6 +36,7 @@ const DEFAULTS = {
   startAtLogin: false,
   repos: {},
   repoProblems: {},
+  names: [],
 };
 
 function sandbox(context) {
@@ -141,6 +142,7 @@ describe("readConfig", () => {
         "acme/home": { path: s.home, permissions: "auto" },
       },
       repoProblems: {},
+      names: ["acme/widgets", "acme/gadgets", "acme/home"],
     });
     assert.equal(readFileSync(s.file, "utf8"), text);
   });
@@ -472,4 +474,21 @@ describe("updateConfig", () => {
     for (const result of results) assert.equal(result.status, 0, result.err);
     assert.deepEqual(s.read(), Object.assign({}, ...changes));
   });
+});
+
+test("the names keep the order of the file, also of what cannot be used, but not what is no name", (context) => {
+  const s = sandbox(context);
+  s.write({
+    repos: {
+      "acme/shop": { path: "relative" },
+      "/evil.example": { path: "/x" },
+      widgets: { path: "/x" },
+      "leo/shop": { path: "/srv/shop" },
+    },
+  });
+  const config = readConfig(s.env);
+
+  assert.deepEqual(config.names, ["acme/shop", "leo/shop"]);
+  assert.deepEqual(Object.keys(config.repos), ["leo/shop"]);
+  assert.match(config.repoProblems.widgets, /acme\/widgets/u);
 });

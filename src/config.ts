@@ -21,6 +21,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { REPO } from "./address.js";
 import { reasonOf } from "./errno.js";
 import { isObject } from "./json.js";
 import { tryLock } from "./lock.js";
@@ -50,10 +51,12 @@ export interface Config {
   repos: Record<string, RepoConfig>;
   /** Why each repo that cannot be used is not in `repos`, by `owner/name`, for the user. */
   repoProblems: Record<string, string>;
+  /** Every `owner/name` of the file in its order, also those that cannot be used. */
+  names: string[];
 }
 
 /** The settings that are changed from here: all but the repos. */
-export type Settings = Omit<Config, "repos" | "repoProblems">;
+export type Settings = Omit<Config, "repos" | "repoProblems" | "names">;
 
 /** The file cannot be used as it is; the message says why. */
 export class ConfigError extends Error {}
@@ -270,13 +273,16 @@ function reposOf(
   value: unknown,
   env: NodeJS.ProcessEnv,
   refuse: Refuse,
-): Pick<Config, "repos" | "repoProblems"> {
+): Pick<Config, "repos" | "repoProblems" | "names"> {
   if (!isObject(value)) return refuse("repos", messages.expected.object);
   const repos: Array<[string, RepoConfig]> = [];
   const problems: Array<[string, string]> = [];
+  const names: string[] = [];
   for (const [key, entry] of Object.entries(value)) {
     if (repoKey(value, key) !== key) continue;
     try {
+      if (!REPO.test(key)) refuse("repos", messages.expected.repo(key));
+      names.push(key);
       repos.push([key, repoOf(key, entry, env, refuse)]);
     } catch (error) {
       if (!(error instanceof ConfigError)) throw error;
@@ -287,6 +293,7 @@ function reposOf(
   return {
     repos: Object.fromEntries(repos),
     repoProblems: Object.fromEntries(problems),
+    names,
   };
 }
 

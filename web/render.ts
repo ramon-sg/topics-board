@@ -8,6 +8,7 @@ import {
   FILTERS,
   filterOf,
   listedCards,
+  isFirstRead,
   sectionCards,
   splitGroups,
   TABS,
@@ -148,12 +149,14 @@ export function renderGroups(view: View): Html {
  * @returns It.
  */
 export function renderTop(view: View): Html {
-  const { waiting, nothing, slots } = texts.top;
+  const { waiting, nothing, slots, loading } = texts.top;
   const { used, total } = view.board.slots;
   const { length } = sectionCards(view, "yours");
 
+  const none = isFirstRead(view) ? loading : nothing;
+
   return html`${renderRepo(view)}
-    <h1>${length === 0 ? nothing : waiting(length)}</h1>
+    <h1>${length === 0 ? none : waiting(length)}</h1>
     <p>${slots(used, total)}</p>`;
 }
 
@@ -246,6 +249,8 @@ function waitingFirst(view: View): Item[] {
  * @returns How to have some, or that they could not be read.
  */
 function emptyText(view: View): string {
+  if (isFirstRead(view)) return texts.top.firstRead;
+
   return view.board.problems.some(({ unread }) => unread)
     ? texts.unreadTopics
     : texts.noTopics;

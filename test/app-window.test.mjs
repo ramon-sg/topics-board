@@ -306,8 +306,8 @@ async function panel(context, port = 0) {
 
 const board = (...sections) => {
   const cards = sections.map((section) => ({ section, mainRepo: "acme/a" }));
-  const repos = [{ repo: "acme/a" }, { repo: "acme/b" }];
-  return `event: board\ndata: ${JSON.stringify({ cards, repos })}\n\n`;
+  const names = ["acme/a", "acme/b"];
+  return `event: board\ndata: ${JSON.stringify({ cards, names })}\n\n`;
 };
 
 const TIMES = { retryMs: 20, askMs: 500, silenceMs: 1000, busyMs: 50 };

@@ -64,13 +64,13 @@ const PATIENCE = 4;
  */
 function waitingIn(text: string): Waiting[] | null {
   try {
-    const { cards, repos } = JSON.parse(text) as Record<string, unknown>;
-    if (!Array.isArray(cards) || !Array.isArray(repos)) return null;
+    const { cards, names } = JSON.parse(text) as Record<string, unknown>;
+    if (!Array.isArray(cards) || !Array.isArray(names)) return null;
     const yours = cards.filter(
       (card: { section?: unknown } | null) => card?.section === "yours",
     ) as Array<{ mainRepo?: unknown }>;
 
-    return repos.map(({ repo }: { repo: string }) => ({
+    return names.map((repo: string) => ({
       repo,
       count: yours.filter(({ mainRepo }) => mainRepo === repo).length,
     }));

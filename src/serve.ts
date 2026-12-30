@@ -1,5 +1,7 @@
 /** @file `topics-board serve`: keeps the panel running until it is told to end. */
-import { existsSync, fstatSync, ftruncateSync } from "node:fs";
+import { existsSync, fstatSync, ftruncateSync, realpathSync } from "node:fs";
+import { sep } from "node:path";
+import { pathOfRepo } from "./address.js";
 import { ConfigError, readConfig } from "./config.js";
 import { PackageError } from "./files.js";
 import { LABEL } from "./launch-agent.js";
@@ -96,6 +98,30 @@ function textOf(error: unknown, port: number): string {
 }
 
 /**
+ * The page of the repo this is started from.
+ * @param env - Where the settings are.
+ * @returns Its address in the panel; empty if it is started from somewhere else.
+ */
+function ownPath(env: NodeJS.ProcessEnv): string {
+  try {
+    const { names, repos } = readConfig(env);
+    const here = realpathSync(process.cwd());
+    const own = names.find((name) => {
+      const path = repos[name]?.path;
+      if (path === undefined || !existsSync(path)) return false;
+      const root = realpathSync(path);
+
+      return here === root || here.startsWith(root + sep);
+    });
+
+    return own === undefined ? "" : pathOfRepo(own, names);
+  } catch {
+    // NOTE: only a shorter address is lost.
+    return "";
+  }
+}
+
+/**
  * Runs the panel until a signal ends it, or its runtime is removed.
  * @param env - The environment.
  * @param port - The port, instead of the one of the settings.
@@ -125,7 +151,7 @@ export async function serve(
 
   const ended = signalled();
   const url = `http://127.0.0.1:${panel.port}`;
-  process.stdout.write(`${messages.server.listening(url)}\n`);
+  process.stdout.write(`${messages.server.listening(url + ownPath(env))}\n`);
   const problem = await Promise.race([ended, removed(runtime)]);
   if (problem) process.stderr.write(`${problem}\n`);
   await panel.stop();

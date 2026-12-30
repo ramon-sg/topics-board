@@ -311,6 +311,7 @@ export const texts = {
     permissionsHow:
       'Por seguridad no se cambia desde aquí. En el archivo de ajustes, escribe `"permissions": "auto"` o `"free"` en ese repo.',
     noRepos: "No hay repos en los ajustes.",
+    badRepo: "Lo que dicen los ajustes de este repo tiene un error.",
     stored:
       "Se guarda en este Mac, en `~/.config/agent-kitchen/board.json`. No va a ningún repo.",
   },

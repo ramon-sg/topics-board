@@ -105,9 +105,7 @@ export class Pages {
    */
   #names(): string[] {
     try {
-      const { repos, repoProblems } = readConfig(this.#env);
-
-      return [...Object.keys(repos), ...Object.keys(repoProblems)];
+      return readConfig(this.#env).names;
     } catch {
       return [];
     }

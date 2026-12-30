@@ -25,12 +25,10 @@ const texts = messages.link;
  * @param command - What to use.
  */
 function tellAddresses(address: string, command: LinkCommand): void {
-  const { env, say, warn, canDraw, repo } = command;
-  const { repos } = readConfig(env);
-  const names = Object.keys(repos);
+  const { env, say, canDraw, repo } = command;
+  const { names, repos } = readConfig(env);
   const asked = repo === undefined ? undefined : repoKey(repos, repo);
-  if (repo !== undefined && asked === undefined) warn(texts.unknownRepo(repo));
-  const shown = asked === undefined ? names : [asked];
+  const shown = asked === undefined ? Object.keys(repos) : [asked];
 
   /**
    * Where a repo is.
@@ -54,7 +52,12 @@ function tellAddresses(address: string, command: LinkCommand): void {
  */
 async function turnOn(command: LinkCommand): Promise<void> {
   const { env, say, programs = programsOf(env) } = command;
-  const { port } = readConfig(env);
+  const { port, repos } = readConfig(env);
+  const { repo } = command;
+  if (repo !== undefined && repoKey(repos, repo) === undefined) {
+    throw new LinkError(texts.unknownRepo(repo));
+  }
+
   const isRunning = (await healthOf(port)) !== null;
   if (!isRunning && (await isTaken(port))) {
     throw new LinkError(texts.notPanel(port));

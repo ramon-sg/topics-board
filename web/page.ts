@@ -261,6 +261,8 @@ export class Page {
     if (isMissing) {
       part("main").hidden = true;
       part("nav").hidden = true;
+      document.title = texts.title;
+      if (this.dialog.open) this.close();
       patch(part("top"), html`<h1>${texts.repos.missing}</h1>`);
       patch(part("missing"), renderMissing(view));
 

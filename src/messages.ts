@@ -13,8 +13,8 @@ Comandos:
   link                Publica el panel en tu red de Tailscale y muestra la dirección de cada
                       repo y un QR. Con --repo <dueño/nombre>, solo la de ese repo.
   link --off          Deja de publicarlo.
-  service install     El panel arranca solo con la sesión de este Mac.
-  service remove      Quita ese arranque.
+  service install     Lo deja en segundo plano: arranca ahora y con la sesión de este Mac.
+  service remove      Lo detiene y quita ese arranque.
   service status      Dice cómo va.
 
 Opciones:
@@ -151,9 +151,10 @@ Opciones:
   server: {
     runtimeGone: (file: string): string =>
       `Ya no está ${file}, con lo que corre el panel; quizás lo quitó una actualización. El panel se cierra para abrirse con el nuevo. Si no vuelve solo, ábrelo otra vez.`,
-    listening: (url: string): string => `Panel en ${url}`,
+    listening: (url: string): string =>
+      `Panel en ${url}\nPara cerrarlo: Ctrl-C.`,
     portBusy: (port: number): string =>
-      `El puerto ${port} está ocupado. Si el panel ya está abierto, úsalo en http://127.0.0.1:${port}. Si es otro programa, ciérralo o cambia «port» en board.json.`,
+      `El puerto ${port} está ocupado. Si el panel ya está abierto, úsalo en http://127.0.0.1:${port}, o ciérralo primero: si quedó en segundo plano, con topics-board service remove. Si es otro programa, ciérralo o cambia «port» en board.json.`,
     noListen: (port: number, code: string): string =>
       `No se pudo abrir el panel en el puerto ${port} (${code}). Cambia «port» en board.json.`,
     incomplete: (file: string): string =>
@@ -370,6 +371,8 @@ Más`
       `uno de estos: ${values.map((value) => `"${value}"`).join(", ")}`,
     boolean: "true o false",
     object: "un objeto",
+    repo: (key: string): string =>
+      `un objeto con cada repo por su nombre completo, como "acme/widgets", y no "${key}"`,
     path: "una ruta absoluta o que empiece con ~/",
   },
 };

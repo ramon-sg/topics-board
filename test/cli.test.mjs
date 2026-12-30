@@ -210,13 +210,44 @@ test("with Tailscale down the panel works, and is published when it starts", asy
   await until(async () => (await board()).link === link, 15_000);
   const settings = renderSheet(
     { kind: "settings", slots: 1 },
-    { board: await board(), offline: false },
+    { board: await board(), repos: [], offline: false },
   );
   assert.ok(settings.text.includes(link));
   const ended = new Promise((done) => child.on("close", done));
   child.kill("SIGTERM");
   assert.equal(await ended, 0);
   assert.ok(t.serve().TCP[port].HTTP);
+});
+
+test("started inside a repo of the panel, it says the address of that repo", async (context) => {
+  const s = mac(context);
+  s.script("tailscale", "exit 1");
+  const home = join(s.tmp, "home");
+  const checkout = join(s.tmp, "shop");
+  const folder = join(home, ".config", "agent-kitchen");
+  for (const path of [folder, join(checkout, "src")]) {
+    mkdirSync(path, { recursive: true });
+  }
+
+  writeFileSync(
+    join(folder, "board.json"),
+    JSON.stringify({ repos: { "acme/shop": { path: checkout } } }),
+  );
+  const main = join(s.tmp, "main.mjs");
+  writeFileSync(
+    main,
+    `import { serve } from ${JSON.stringify(join(ROOT, "dist/serve.js"))};
+process.exit(await serve(process.env, 0, "9.9.9"));`,
+  );
+  const child = spawn(process.execPath, [main], {
+    cwd: join(checkout, "src"),
+    env: { HOME: home, PATH: `${s.bin}:/usr/bin:/bin` },
+  });
+  context.after(() => child.kill("SIGKILL"));
+  let out = "";
+  child.stdout.on("data", (chunk) => (out += chunk));
+  await until(async () => out.includes("Ctrl-C"), 10_000);
+  assert.match(out, /^Panel en http:\/\/127\.0\.0\.1:\d+\/shop\n/u);
 });
 
 test("when an upgrade removes its runtime the panel ends, to be started again", async (context) => {

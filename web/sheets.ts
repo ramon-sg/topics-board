@@ -466,7 +466,9 @@ function renderSettings(slots: number, view: View): Html {
       <h3>${said.permissions}</h3>
       ${
         board.repos.length === 0
-          ? html`<p>${said.noRepos}</p>`
+          ? html`<p>
+              ${view.repos.length === 0 ? said.noRepos : said.badRepo}
+            </p>`
           : html`<ul class="modes">
               ${board.repos.map(({ repo, permissions }) => html`<li><b>${repo}</b><span class="${permissions}">${said.modes[permissions]}</span></li>`)}
             </ul>`

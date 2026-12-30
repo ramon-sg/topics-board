@@ -164,30 +164,12 @@ export function agoOf(card: Card, view: Pick<View, "board" | "now">): string {
 }
 
 /**
- * The repos of the panel, also those that could not be read.
- * @param board - What was read.
- * @returns Their names, in the order of the settings.
- */
-export function repoNames(
-  board: Pick<PageState, "repos" | "problems">,
-): string[] {
-  const unread = board.problems.filter((problem) => problem.unread);
-
-  return [
-    ...new Set([
-      ...board.repos.map(({ repo }) => repo),
-      ...unread.map(({ repo }) => repo),
-    ]),
-  ];
-}
-
-/**
  * The repos of the panel, to go from one to another.
  * @param board - What was read.
  * @returns Them.
  */
 export function repoLinks(board: PageState): RepoLink[] {
-  const names = repoNames(board);
+  const names = board.names;
 
   return names.map((repo) => ({
     repo,
@@ -209,10 +191,10 @@ export function repoLinks(board: PageState): RepoLink[] {
  */
 export function wayOut(
   path: string,
-  board: Pick<PageState, "repos" | "problems">,
+  board: Pick<PageState, "names">,
   last: string | null,
 ): string | null {
-  const names = repoNames(board);
+  const names = board.names;
   const [first] = names;
   if (path !== "/" || first === undefined) return null;
   const known = last === null ? undefined : names.find((one) => one === last);
@@ -228,9 +210,9 @@ export function wayOut(
  */
 export function seenRepo(
   path: string,
-  board: Pick<PageState, "repos" | "problems">,
+  board: Pick<PageState, "names">,
 ): string | null {
-  return repoAt(path, repoNames(board));
+  return repoAt(path, board.names);
 }
 
 /**
@@ -270,8 +252,22 @@ export function boardOf(board: PageState, repo: string): PageState {
     moreWaitingThanWorking:
       cards.filter(({ reason }) => reason === "ready").length >
       cards.filter(({ section }) => section === "working").length,
-    link: link && new URL(pathOfRepo(repo, repoNames(board)), link).href,
+    link: link && new URL(pathOfRepo(repo, board.names), link).href,
   };
+}
+
+/**
+ * Whether the repo that is seen was never read and nothing says why: its first read goes on.
+ * @param view - What the page shows.
+ * @returns True if so.
+ */
+export function isFirstRead(view: Pick<View, "board">): boolean {
+  const { repos, problems } = view.board;
+
+  return (
+    repos.some(({ readAt }) => readAt === null) &&
+    !problems.some(({ unread }) => unread)
+  );
 }
 
 /**

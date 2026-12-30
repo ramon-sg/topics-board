@@ -29,7 +29,7 @@ npm i -g topics-board
 topics-board serve
 ```
 
-Abre <http://127.0.0.1:4790>. Se cierra con Ctrl-C. `serve --port 5000` usa otro puerto, solo esa vez.
+Abre <http://127.0.0.1:4790>. Se cierra con Ctrl-C. Si lo corres dentro de un repo del panel, te da la dirección de ese repo. `serve --port 5000` usa otro puerto, solo esa vez.
 
 Cada repo tiene su propia dirección, con solo sus temas y sus avisos: `acme/widgets` está en <http://127.0.0.1:4790/widgets>. Un tema de ese repo que se trabaja en otro también aparece ahí. Si hay varios repos, tocas el nombre de arriba para cambiar; <http://127.0.0.1:4790> abre el último que viste. Lo que comparten es el programa y el límite de temas a la vez en ese Mac.
 
@@ -41,6 +41,8 @@ npx @ramon-sg/issue-flow@0.10.0 topics register   # una vez por equipo: anota d�
 ```
 
 ## Dejarlo siempre abierto
+
+Es opcional: queda en segundo plano, sin tomar una terminal.
 
 ```sh
 topics-board service install   # arranca con la sesión de tu Mac, y ahora

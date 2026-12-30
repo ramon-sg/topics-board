@@ -125,8 +125,8 @@ function versionIn(
 }
 
 /**
- * Whether what is on GitHub, as far as git knows, pins a version that can be used: then the
- * checkout only has to catch up. It asks nobody else.
+ * Whether `git pull` would bring a version that can be used: the branch lacks commits of the
+ * one it follows, as far as git knows, and the file there is good and not changed here.
  * @param repo - Its name.
  * @param path - Its checkout.
  * @param programs - How to find and run git.
@@ -139,19 +139,24 @@ async function isBehind(
 ): Promise<boolean> {
   const git = programs.find("git");
   if (git === null) return false;
-  for (const branch of ["HEAD", "main", "master"]) {
-    const what = `refs/remotes/origin/${branch}:${RUNNER}`;
-    // oxlint-disable-next-line eslint/no-await-in-loop -- the first one that is there decides
-    const { code, stdout } = await run(git, ["show", what], {
-      cwd: path,
-      env: programs.env,
-      ...GIT_LIMITS,
-    });
+  const [status, missing, file] = await Promise.all(
+    [
+      ["status", "--porcelain", "--", RUNNER],
+      ["rev-list", "--count", "HEAD..@{upstream}"],
+      ["show", `@{upstream}:${RUNNER}`],
+    ].map(async (args) =>
+      run(git, args, { cwd: path, env: programs.env, ...GIT_LIMITS }),
+    ),
+  );
 
-    if (code === 0) return "version" in versionIn(repo, stdout);
-  }
-
-  return false;
+  return (
+    status?.code === 0 &&
+    status.stdout.trim() === "" &&
+    missing?.code === 0 &&
+    Number(missing.stdout) > 0 &&
+    file?.code === 0 &&
+    "version" in versionIn(repo, file.stdout)
+  );
 }
 
 /**

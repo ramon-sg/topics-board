@@ -132,7 +132,11 @@ const CONFIG = {
   repoProblems: {},
 };
 
-export const config = (more = {}) => ({ ...CONFIG, ...more });
+export const config = (more = {}) => ({
+  ...CONFIG,
+  names: Object.keys(more.repos ?? {}),
+  ...more,
+});
 
 export const pr = (more = {}) => ({
   number: 8,

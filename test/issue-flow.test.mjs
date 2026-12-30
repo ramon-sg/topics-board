@@ -274,7 +274,7 @@ test("without any program it says which one is missing", async (context) => {
   assert.deepEqual(s.installs(), []);
 });
 
-test("a checkout that is behind GitHub is told to pull, not to change its files", async (context) => {
+test("a checkout that lacks commits is told to pull; one changed here is not", async (context) => {
   const s = sandbox(context);
   const programs = {
     ...s.programs,
@@ -287,26 +287,29 @@ test("a checkout that is behind GitHub is told to pull, not to change its files"
     execFileSync(
       "git",
       ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args],
-      {
-        cwd: path,
-      },
+      { cwd: path },
     );
-  git("init", "-q");
-  const old = good.replace("0.10.0", "0.9.0");
   const commit = (text) => {
     writeFileSync(file, text);
     git("add", "-A");
-    git("commit", "-qm", "x", "--allow-empty");
-    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("commit", "-qm", "x");
   };
   const problem = async () =>
     (await issueFlow("acme/widgets", path, programs)).problem;
 
-  commit(old);
+  git("init", "-q", "-b", "main");
+  commit(good.replace("0.10.0", "0.9.0"));
   assert.match(await problem(), /usa issue-flow 0\.9\.0/);
+  git("switch", "-qc", "ahead");
   commit(good);
-  writeFileSync(file, old);
+  git("switch", "-q", "main");
+  git("branch", "-q", "--set-upstream-to=ahead");
   assert.match(await problem(), /está atrasada\. Corre git pull/);
+
+  writeFileSync(file, "{");
+  assert.match(await problem(), /no fija una versión exacta/);
+  git("checkout", "-q", "--", ".");
+  git("merge", "-q", "--ff-only", "ahead");
   renameSync(file, `${file}.gone`);
-  assert.match(await problem(), /está atrasada/);
+  assert.match(await problem(), /no tiene \.agents\/runner\.json/);
 });

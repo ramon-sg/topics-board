@@ -255,7 +255,8 @@ test("the page of a repo has only what is of its topics", () => {
   const state = {
     ...whole,
     link: "https://mac.example:4790",
-    repos: ["acme/widgets", "acme/shop", "acme/gone"].map((repo) => ({ repo })),
+    names: ["acme/widgets", "acme/shop", "acme/gone"],
+    repos: [],
   };
 
   const widgets = boardOf(state, "acme/widgets");
@@ -284,13 +285,10 @@ test("the page of a repo has only what is of its topics", () => {
 });
 
 test("without a repo in the address it goes to the last one, or to the first", () => {
-  const some = {
-    repos: [{ repo: "acme/widgets" }, { repo: "acme/shop" }],
-    problems: [],
-  };
+  const some = { names: ["acme/widgets", "acme/shop"] };
   assert.equal(wayOut("/", some, null), "/widgets");
   assert.equal(wayOut("/", some, "acme/shop"), "/shop");
   assert.equal(wayOut("/", some, "acme/gone"), "/widgets");
   assert.equal(wayOut("/shop", some, "acme/widgets"), null);
-  assert.equal(wayOut("/", { repos: [], problems: [] }, null), null);
+  assert.equal(wayOut("/", { names: [] }, null), null);
 });

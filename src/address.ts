@@ -7,7 +7,7 @@
 const PLAIN = /^[\w-]+$/u;
 
 /** The name GitHub gives a repo, and nothing else: it goes in an address and in HTML. */
-const REPO = /^[\w.-]+\/[\w.-]+$/u;
+export const REPO = /^[\w.-]+\/[\w.-]+$/u;
 
 /** Where the addresses that are not a page are. */
 const API = "api";

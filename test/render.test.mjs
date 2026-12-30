@@ -40,6 +40,7 @@ const boardOf = (topics, more = {}) => {
     settingsProblem: null,
     link: null,
     version: "1.0.0",
+    names: ["acme/widgets"],
     repos: [
       {
         repo: "acme/widgets",
@@ -586,7 +587,11 @@ test("with one repo its name is only told; with more, it is the way to another",
   assert.doesNotMatch(one, /data-do="repos"/u);
 
   const other = { ...board.repos[0], repo: "acme/shop" };
-  const view = viewOf({ ...board, repos: [...board.repos, other] });
+  const view = viewOf({
+    ...board,
+    repos: [...board.repos, other],
+    names: ["acme/widgets", "acme/shop"],
+  });
   assert.match(flat(renderTop(view)), /data-do="repos"[^>]*>widgets</u);
   const text = flat(renderSheet({ kind: "repos" }, view));
   assert.match(
@@ -600,4 +605,14 @@ test("with one repo its name is only told; with more, it is the way to another",
   const missing = flat(renderMissing({ ...view, repo: null }));
   assert.match(missing, /npx agent-kitchen apply/u);
   assert.match(missing, /data-on="\/shop"/u);
+});
+
+test("a repo whose first read goes on is not said to be empty", () => {
+  const board = boardOf([]);
+  const view = viewOf({
+    ...board,
+    repos: [{ ...board.repos[0], readAt: null }],
+  });
+  assert.doesNotMatch(flat(renderTop(view)), /Nada te espera/u);
+  assert.doesNotMatch(column(view, "yours"), /Todavía no hay temas/u);
 });

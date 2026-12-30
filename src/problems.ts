@@ -74,8 +74,15 @@ export function problemsOf(
   input: BoardInput,
   topics: readonly Listed[],
 ): BoardProblem[] {
+  const { names } = input.config;
   const settings = Object.entries(input.config.repoProblems).map(
-    ([repo, text]) => ({ repo, tellIn: [repo], unread: true, text }),
+    ([repo, text]) => ({
+      repo,
+      // NOTE: one whose name is wrong has no page, so the others tell it.
+      tellIn: names.includes(repo) ? [repo] : names,
+      unread: true,
+      text,
+    }),
   );
 
   const unread = input.repos.flatMap((data) =>
@@ -107,9 +114,14 @@ export function problemsOf(
     [...settings, ...unread].map(({ repo }) => repo.toLowerCase()),
   );
 
-  const unknown = withoutWorktrees(input, topics).filter(
-    ({ repo }) => !told.has(repo.toLowerCase()),
-  );
+  // NOTE: a repo that already tells why it fails says it once, but the others need it too.
+  const unknown = withoutWorktrees(input, topics)
+    .map((one) =>
+      told.has(one.repo.toLowerCase())
+        ? { ...one, tellIn: one.tellIn.filter((repo) => repo !== one.repo) }
+        : one,
+    )
+    .filter(({ tellIn }) => tellIn.length > 0);
 
   return [...settings, ...unread, ...unknown, ...read].map((one) => ({
     ...one,

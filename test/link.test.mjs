@@ -304,7 +304,8 @@ test("each repo has its address; one that is asked for has the QR", async (conte
   assert.ok(s.said().includes(qrOf(`${LINK}/shop`)));
   assert.doesNotMatch(s.said(), /widgets/);
 
-  assert.equal(await s.run(false, { repo: "acme/nope" }), 0);
+  await s.run(true);
+  assert.equal(await s.run(false, { repo: "acme/nope" }), 1);
   assert.match(s.said(), /acme\/nope no está en el panel/);
-  assert.ok(s.said().includes(qrOf(LINK)));
+  assert.equal(s.settings().tailscale, false);
 });

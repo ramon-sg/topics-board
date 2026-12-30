@@ -105,6 +105,7 @@ const input = (repos, more = {}) => ({
       "acme/api": { path: "/work/api", permissions: "auto" },
     },
     repoProblems: {},
+    names: ["acme/widgets", "acme/gadgets"],
   },
   now: NOW,
   home: "/home/ana",
@@ -646,6 +647,7 @@ test("the home folder is shown as ~ in everything the board carries", () => {
       }),
     ]),
   ]);
+  base.config.names = ["acme/bad"];
   base.config.repoProblems = {
     "acme/bad": "En /home/ana/.config/agent-kitchen/board.json, mal.",
   };
@@ -807,6 +809,7 @@ test("every repo with a problem is told, also those of the settings", () => {
     { repo: "acme/gone", problem: "No existe." },
     repo([topic("list")], { problems: 2, warnings: 1 }),
   ]);
+  base.config.names = ["acme/bad"];
   base.config.repoProblems = { "acme/bad": "Mal escrito." };
 
   const { problems, cards } = buildBoard(base);
@@ -861,4 +864,24 @@ test("the board has no folders nor names of the sessions; the places do", () => 
     workspaces: ["w:1"],
     session: all.sessions[0],
   });
+});
+
+test("a repo with its own problem does not hide from another why its topics cannot start", () => {
+  const base = input([repo([topic("api", "free", { repo: "acme/api" })])], {
+    worktrees: {},
+  });
+  base.config = {
+    ...base.config,
+    names: ["acme/widgets", "acme/api"],
+    repoProblems: { "acme/api": "Mal escrito." },
+  };
+  const { problems } = buildBoard(base);
+
+  assert.deepEqual(
+    problems.map(({ repo: name, tellIn }) => [name, tellIn]),
+    [
+      ["acme/api", ["acme/api"]],
+      ["acme/api", ["acme/widgets"]],
+    ],
+  );
 });
