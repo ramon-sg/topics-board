@@ -31,6 +31,7 @@ import { Installed } from "../dist/installed.js";
 import { STOP_MS } from "../dist/server.js";
 import { service } from "../dist/service.js";
 import { mac } from "./fake-mac.mjs";
+import { until } from "./panel.mjs";
 import { launchctl } from "./fake-launchctl.mjs";
 import { OTHERS, tailscale, to, web } from "./fake-tailscale.mjs";
 
@@ -837,7 +838,7 @@ test("off with one open in a terminal says where it is closed", async (context) 
 });
 
 test(
-  "the real launchd takes a file that is not in LaunchAgents, and it can be started again",
+  "the real launchd starts from a file that is not in LaunchAgents",
   {
     // NOTE: only where the computer is thrown away afterwards.
     skip:
@@ -845,7 +846,7 @@ test(
         ? false
         : "only in the CI of macOS",
   },
-  (context) => {
+  async (context) => {
     const { tmp } = mac(context);
     const label = "com.ramon-sg.topics-board-test";
     const domain = `gui/${process.getuid()}`;
@@ -858,8 +859,8 @@ test(
     const tell = (...args) => execFileSync("/bin/launchctl", args);
     tell("bootstrap", domain, file);
     context.after(() => tell("bootout", `${domain}/${label}`));
-    const said = String(tell("print", `${domain}/${label}`));
-    assert.match(said, /^\tpath = .+one\.plist$/mu);
-    assert.match(said, /^\tstate = running$/mu);
+    const look = () => String(tell("print", `${domain}/${label}`));
+    assert.match(look(), /^\tpath = .+one\.plist$/mu);
+    await until(async () => /^\tstate = running$/mu.test(look()), 10_000);
   },
 );
