@@ -33,7 +33,6 @@ const DEFAULTS = {
   port: 4790,
   terminal: "auto",
   tailscale: false,
-  startAtLogin: false,
   repos: {},
   repoProblems: {},
   names: [],
@@ -119,7 +118,6 @@ describe("readConfig", () => {
       port: 1024,
       terminal: "cmux",
       tailscale: true,
-      startAtLogin: true,
       repos: {
         "acme/widgets": { path: "~/widgets" },
         "acme/gadgets": { path: "/srv/gadgets", permissions: "free" },
@@ -133,7 +131,6 @@ describe("readConfig", () => {
       port: 1024,
       terminal: "cmux",
       tailscale: true,
-      startAtLogin: true,
       repos: {
         "acme/widgets": {
           path: join(s.home, "widgets"),
@@ -160,7 +157,6 @@ describe("readConfig", () => {
     ["port", "4790"],
     ["terminal", "iterm"],
     ["tailscale", "true"],
-    ["startAtLogin", 1],
     ["repos", []],
     ["repos", null],
   ]) {
@@ -468,7 +464,6 @@ describe("updateConfig", () => {
       { port: 5000 },
       { terminal: "cmux" },
       { tailscale: true },
-      { startAtLogin: true },
     ];
 
     const results = await Promise.all(changes.map((c) => s.update(c)));

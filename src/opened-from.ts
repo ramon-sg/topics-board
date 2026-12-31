@@ -16,10 +16,40 @@ export interface OpenedFrom {
 }
 
 /**
+ * The repo of the panel that a folder is in.
+ * @param env - Where the settings are.
+ * @param cwd - The folder.
+ * @returns Its name and its page; null if it is in none, or the settings cannot be used.
+ * @throws Error if it could not for a reason nobody expects.
+ * @example repoHere(process.env) // { name: "acme/widgets", path: "/widgets" }
+ */
+export function repoHere(
+  env: NodeJS.ProcessEnv,
+  cwd = process.cwd(),
+): { name: string; path: string } | null {
+  try {
+    const { names, repos } = readConfig(env);
+    const here = realpathSync(cwd);
+    const name = names.find((one) => {
+      const path = repos[one]?.path;
+      if (path === undefined || !existsSync(path)) return false;
+      const root = realpathSync(path);
+
+      return here === root || here.startsWith(root + sep);
+    });
+
+    return name === undefined ? null : { name, path: pathOfRepo(name, names) };
+  } catch (error) {
+    if (error instanceof ConfigError) return null;
+    throw error;
+  }
+}
+
+/**
  * Finds the repo of the folder a command runs in, and notes it as the one to show first.
  * @param env - Where the settings are.
  * @param cwd - The folder.
- * @returns Its page. The settings that cannot be used only make it unknown.
+ * @returns Its page.
  * @throws Error if it could not for a reason nobody expects.
  * @example (await openedFrom(process.env)).path // "/widgets"
  */
@@ -27,27 +57,21 @@ export async function openedFrom(
   env: NodeJS.ProcessEnv,
   cwd = process.cwd(),
 ): Promise<OpenedFrom> {
-  const isUnknown = existsSync(join(cwd, TOPICS));
-  try {
-    const { names, repos, current } = readConfig(env);
-    const here = realpathSync(cwd);
-    const own = names.find((name) => {
-      const path = repos[name]?.path;
-      if (path === undefined || !existsSync(path)) return false;
-      const root = realpathSync(path);
-
-      return here === root || here.startsWith(root + sep);
-    });
-
-    if (own === undefined) return { path: "", isUnknown };
-    if (own !== current) await updateConfig(env, { current: own });
-
-    return { path: pathOfRepo(own, names), isUnknown: false };
-  } catch (error) {
-    if (!(error instanceof ConfigError)) throw error;
-
-    return { path: "", isUnknown: false };
+  const own = repoHere(env, cwd);
+  if (own === null) {
+    return { path: "", isUnknown: existsSync(join(cwd, TOPICS)) };
   }
+
+  try {
+    if (readConfig(env).current !== own.name) {
+      await updateConfig(env, { current: own.name });
+    }
+  } catch (error) {
+    // NOTE: only which one is shown first is lost.
+    if (!(error instanceof ConfigError)) throw error;
+  }
+
+  return { path: own.path, isUnknown: false };
 }
 
 /**

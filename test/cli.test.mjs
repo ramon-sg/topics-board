@@ -14,6 +14,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mac } from "./fake-mac.mjs";
 import { tailscale } from "./fake-tailscale.mjs";
+import { repoHere } from "../dist/opened-from.js";
 import { renderSheet } from "../dist/web/sheets.js";
 import { until } from "./panel.mjs";
 
@@ -266,6 +267,12 @@ test("each repo gets its own address: the first opens the panel and the next fin
     second.out.includes(`ya está abierto: http://127.0.0.1:${port}/site`),
   );
   assert.equal(current(), "acme/site");
+
+  assert.deepEqual(repoHere({ HOME: home }, join(s.tmp, "shop", "docs")), {
+    name: "acme/shop",
+    path: "/shop",
+  });
+  assert.equal(repoHere({ HOME: home }, join(s.tmp, "new")), null);
 
   const unknown = open(join(s.tmp, "new"));
   assert.equal(await unknown.end, 0);

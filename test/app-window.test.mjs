@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { externalTarget, isOwnUrl, isStart } from "../dist/app/links.js";
 import { offlinePage } from "../dist/app/offline.js";
 import { placeOf, savedPlace } from "../dist/app/place.js";
@@ -193,7 +193,7 @@ describe("offlinePage", () => {
   test("without the service it says what to run", () => {
     const page = offlinePage(template, { why: "no-service" });
 
-    assert.match(page, /topics-board service install/);
+    assert.match(page, /topics-board on/);
   });
 
   test("while it starts there is no button", () => {
@@ -222,20 +222,21 @@ describe("startService", () => {
     const home = folder(context);
     const log = join(home, "log");
     const launchctl = join(home, "launchctl");
+    const support = join(home, "Library", "Application Support");
+    const plist = join(support, "topics-board.plist");
     writeFileSync(
       launchctl,
       `#!/bin/sh\necho "$@" >> "${log}"\nexit ${code}\n`,
     );
     chmodSync(launchctl, 0o755);
     if (installed) {
-      const agents = join(home, "Library", "LaunchAgents");
-      mkdirSync(agents, { recursive: true });
-      writeFileSync(join(agents, `${LABEL}.plist`), "");
+      mkdirSync(dirname(plist), { recursive: true });
+      writeFileSync(plist, "");
     }
-    return { home, uid: 501, launchctl, log };
+    return { home, uid: 501, launchctl, log, plist };
   }
 
-  test("starts the one `service install` leaves", async (context) => {
+  test("starts the one `on` leaves", async (context) => {
     const mac = fake(context, { installed: true, code: 0 });
 
     assert.equal(await startService(mac), "starting");
@@ -253,6 +254,11 @@ describe("startService", () => {
     const mac = fake(context, { installed: true, code: 113 });
 
     assert.equal(await startService(mac), "failed");
+    // NOTE: launchd forgets it with each session, so it is loaded again.
+    assert.equal(
+      readFileSync(mac.log, "utf8"),
+      `kickstart gui/501/${LABEL}\nbootstrap gui/501 ${mac.plist}\n`,
+    );
   });
 });
 

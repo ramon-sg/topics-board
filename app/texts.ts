@@ -15,12 +15,12 @@ export const texts = {
       text: "Toma unos segundos.",
     },
     "no-service": {
-      title: "El panel no parte solo en este Mac",
-      text: "Para iniciarlo desde aquí, corre esto una vez en la terminal: topics-board service install",
+      title: "El panel no está abierto",
+      text: "Ábrelo en tu repo con board, o déjalo en segundo plano con: topics-board on",
     },
     failed: {
       title: "No se pudo iniciar el panel",
-      text: "Vuelve a intentar. Si sigue igual, corre esto en la terminal: topics-board service install",
+      text: "Vuelve a intentar. Si sigue igual, corre esto en la terminal: topics-board on",
     },
     other: {
       title: "Ese puerto lo usa otro programa",

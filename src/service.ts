@@ -1,6 +1,8 @@
 /**
- * @file `topics-board service`: the panel starts with the session of the Mac, from a copy of
- * its own, with a LaunchAgent. Only what this command wrote is ever changed or removed.
+ * @file `topics-board on`, `off` and `status`: the panel in the background, from a copy of its
+ * own, with a file for launchd that is not in `LaunchAgents`: so it runs until it is turned off
+ * or the session ends, and never starts by itself. Only what this command wrote is ever changed
+ * or removed.
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -18,7 +20,7 @@ import {
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { boardFile, homeOf, readConfig, updateConfig } from "./config.js";
+import { boardFile, homeOf, readConfig } from "./config.js";
 import { healthOf, isHeldBy, isTaken } from "./health.js";
 import { Installed, versionIn, type Copy, type Placed } from "./installed.js";
 import {
@@ -108,7 +110,6 @@ interface Before {
   loaded: Loaded | null;
   plist: string | null;
   version: string | null;
-  startAtLogin: boolean;
 }
 
 /** What is installed. */
@@ -127,6 +128,9 @@ class Service {
   readonly #home: string;
 
   readonly #plist: string;
+
+  /** Where it was until 0.2.0, which started it with the session. */
+  readonly #oldPlist: string;
 
   readonly #log: string;
 
@@ -147,9 +151,10 @@ class Service {
     this.#times = times;
     this.#home = homeOf(env);
     const library = join(this.#home, "Library");
-    this.#plist = join(library, "LaunchAgents", `${LABEL}.plist`);
+    this.#oldPlist = join(library, "LaunchAgents", `${LABEL}.plist`);
     this.#log = join(library, "Logs", "topics-board", "topics-board.log");
     this.#root = join(library, "Application Support", "topics-board");
+    this.#plist = `${this.#root}.plist`;
     this.#installed = new Installed(this.#root);
     this.#programs = programsOf(env);
     this.#launchctl = new Launchctl(this.#programs, uid);
@@ -201,8 +206,9 @@ class Service {
   async #install(): Promise<number> {
     const { env, say, warn, source = OWN_PACKAGE } = this.#command;
     const loaded = await this.#own();
+    this.#leaveLogin();
     const agentEnv = this.#envWith("");
-    const { port, startAtLogin } = readConfig(agentEnv);
+    const { port } = readConfig(agentEnv);
     const stranger = this.#installed.stranger(versionIn(source) ?? "");
     if (stranger !== null) throw new ServiceError(texts.notOurs(stranger));
     const { runtimes = runtimesOf(this.#home) } = this.#command;
@@ -219,7 +225,6 @@ class Service {
     const plist = plistOf({ runtime, cli, log: this.#log, path, claude });
     const before: Before = {
       loaded,
-      startAtLogin,
       plist: this.#read(),
       version: this.#installed.version(),
     };
@@ -229,13 +234,6 @@ class Service {
       before.plist !== null && written !== null && before.plist !== written;
 
     const copy = this.#installed.stage(source, plist);
-    try {
-      await updateConfig(agentEnv, { startAtLogin: true });
-    } catch (error) {
-      this.#installed.discard(copy);
-      throw error;
-    }
-
     await uncut(
       async () => this.#replace({ copy, plist, port }, before),
       (code) => {
@@ -310,7 +308,7 @@ class Service {
     before: Before,
     done: { placed: Placed | null; isLoaded: boolean },
   ): Promise<string> {
-    const { loaded, plist, version, startAtLogin } = before;
+    const { loaded, plist, version } = before;
     try {
       if (done.isLoaded) await this.#unload(await this.#launchctl.look());
       if (done.placed === null) this.#installed.discard(next.copy);
@@ -321,7 +319,6 @@ class Service {
         await this.#launchctl.load(this.#plist);
       }
 
-      if (!startAtLogin) await this.#turnOff();
       if (loaded === null) {
         return plist === null ? texts.nothingLeft : texts.asBefore;
       }
@@ -334,12 +331,10 @@ class Service {
     }
   }
 
-  /** Puts `startAtLogin` back to false. If it cannot, it is told and nothing else stops. */
-  async #turnOff(): Promise<void> {
-    try {
-      await updateConfig(this.#envWith(""), { startAtLogin: false });
-    } catch {
-      this.#command.warn(texts.settingsLeft);
+  /** Takes the file of 0.2.0 out of where macOS starts it. One that runs goes on. */
+  #leaveLogin(): void {
+    if (this.#read(this.#oldPlist) !== null) {
+      renameSync(this.#oldPlist, this.#plist);
     }
   }
 
@@ -351,6 +346,7 @@ class Service {
   async #remove(): Promise<number> {
     const { say } = this.#command;
     const loaded = await this.#own();
+    this.#leaveLogin();
     const wasThere =
       loaded !== null ||
       this.#read() !== null ||
@@ -362,9 +358,8 @@ class Service {
     // NOTE: said before the settings, which may fail and do not undo it.
     say(wasThere ? texts.removed : texts.notInstalled);
     if (wasThere) say(texts.linkStays);
-    const agentEnv = this.#envWith("");
-    if (wasThere || readConfig(agentEnv).startAtLogin) {
-      await updateConfig(agentEnv, { startAtLogin: false });
+    else if (await healthOf(readConfig(this.#envWith("")).port)) {
+      say(texts.inTerminal);
     }
 
     return 0;
@@ -378,7 +373,8 @@ class Service {
   async status(): Promise<number> {
     const { say } = this.#command;
     const loaded = await this.#own();
-    const plist = this.#read();
+    const old = this.#read(this.#oldPlist);
+    const plist = this.#read() ?? old;
     const version = this.#installed.version();
     if (plist === null || version === null) {
       say(texts.notInstalled);
@@ -395,6 +391,7 @@ class Service {
     if (loaded?.lastExit) say(texts.lastExit(loaded.lastExit));
     say(texts.port(port, answering));
     say(await this.#linkText(port, programs));
+    if (old !== null) say(texts.atLogin);
     say(texts.log(this.#log));
     say(texts.claude(claudeFolder(env)));
     for (const name of PROGRAMS) say(texts.program(name, programs.find(name)));
@@ -409,13 +406,16 @@ class Service {
    * @throws ServiceError if someone else put a file or a service with that name.
    */
   async #own(): Promise<Loaded | null> {
-    const text = this.#read();
-    if (text !== null && !text.includes(escapeXml(this.#installed.cli()))) {
-      throw new ServiceError(texts.notOurs(this.#plist));
+    for (const file of [this.#plist, this.#oldPlist]) {
+      const text = this.#read(file);
+      if (text !== null && !text.includes(escapeXml(this.#installed.cli()))) {
+        throw new ServiceError(texts.notOurs(file));
+      }
     }
 
     const loaded = await this.#launchctl.look();
-    if (loaded !== null && loaded.plist !== this.#plist) {
+    const own = [this.#plist, this.#oldPlist];
+    if (loaded !== null && !own.includes(loaded.plist ?? "")) {
       throw new ServiceError(texts.notOurs(loaded.plist ?? LABEL));
     }
 
@@ -423,15 +423,14 @@ class Service {
   }
 
   /**
-   * The file of the LaunchAgent.
+   * The file for launchd.
+   * @param file - Which one.
    * @returns Its text; null if there is none. A symlink is of someone else.
    * @throws Error if it cannot be read.
    */
-  #read(): string | null {
+  #read(file = this.#plist): string | null {
     try {
-      return lstatSync(this.#plist).isFile()
-        ? readFileSync(this.#plist, "utf8")
-        : "";
+      return lstatSync(file).isFile() ? readFileSync(file, "utf8") : "";
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;

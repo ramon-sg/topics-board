@@ -48,7 +48,6 @@ const settings = {
   port: REAL_PORT,
   terminal: "auto",
   tailscale: options.link,
-  startAtLogin: false,
 };
 
 /**

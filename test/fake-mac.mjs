@@ -127,7 +127,6 @@ const CONFIG = {
   port: 4999,
   terminal: "auto",
   tailscale: false,
-  startAtLogin: false,
   repos: {},
   repoProblems: {},
 };

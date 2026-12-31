@@ -46,7 +46,6 @@ export interface Config {
   port: number;
   terminal: (typeof TERMINALS)[number];
   tailscale: boolean;
-  startAtLogin: boolean;
   /** By `owner/name`, as written. */
   repos: Record<string, RepoConfig>;
   /** Why each repo that cannot be used is not in `repos`, by `owner/name`, for the user. */
@@ -66,13 +65,12 @@ export type Settings = Omit<
 /** The file cannot be used as it is; the message says why. */
 export class ConfigError extends Error {}
 
-/** The settings of a file that says nothing. Publishing and starting at login are off. */
+/** The settings of a file that says nothing. Publishing is off. */
 const DEFAULTS: Settings = {
   slots: 10,
   port: 4790,
   terminal: "auto",
   tailscale: false,
-  startAtLogin: false,
 };
 
 /** The most topics worked on at once. */
@@ -330,7 +328,6 @@ function configOf(
     port = DEFAULTS.port,
     terminal = DEFAULTS.terminal,
     tailscale = DEFAULTS.tailscale,
-    startAtLogin = DEFAULTS.startAtLogin,
     repos = {},
     current,
   } = data;
@@ -342,7 +339,6 @@ function configOf(
     port: integer(port, "port", [MIN_PORT, MAX_PORT], refuse),
     terminal: oneOf(terminal, "terminal", TERMINALS, refuse),
     tailscale: flag(tailscale, "tailscale", refuse),
-    startAtLogin: flag(startAtLogin, "startAtLogin", refuse),
     ...known,
     // NOTE: only where to go first, so a wrong one is no reason to refuse the file.
     current: known.names.find((name) => name === current) ?? null,
