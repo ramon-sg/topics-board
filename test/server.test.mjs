@@ -332,7 +332,6 @@ test("the board has the settings and when each repo was read, without folders", 
     port: 4790,
     terminal: "auto",
     tailscale: false,
-    startAtLogin: false,
   });
   const [{ readAt, ...repo }] = json.repos;
   assert.deepEqual(repo, {

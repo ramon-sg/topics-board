@@ -10,12 +10,13 @@ Comandos:
   serve [--port <n>]  Abre el panel en este equipo, en el puerto de board.json.
   app install         Arma la app para Mac y la deja en ~/Applications.
   app remove          Borra la app y sus datos.
-  link                Publica el panel en tu red de Tailscale y muestra la dirección de cada
-                      repo y un QR. Con --repo <dueño/nombre>, solo la de ese repo.
+  on                  Lo deja en segundo plano, hasta que lo apagues o reinicies el Mac.
+  off                 Apaga el que está en segundo plano.
+  status              Dice cómo va el que está en segundo plano.
+  link                Publica el panel en tu red de Tailscale y muestra la dirección y el QR
+                      de este repo. Con --repo <dueño/nombre>, los de otro; fuera de un repo,
+                      las direcciones de todos.
   link --off          Deja de publicarlo.
-  service install     Lo deja en segundo plano: arranca ahora y con la sesión de este Mac.
-  service remove      Lo detiene y quita ese arranque.
-  service status      Dice cómo va.
 
 Opciones:
   -h, --help  Muestra esta ayuda.
@@ -277,7 +278,7 @@ Opciones:
     howTo:
       "Ábrelo en el teléfono, con Tailscale encendido y tu misma cuenta. En el iPhone: Compartir y «Agregar a inicio».",
     notRunning:
-      "El panel no está abierto ahora, así que la dirección todavía no responde. Ábrelo con topics-board serve, o que arranque solo con topics-board service install.",
+      "El panel no está abierto ahora, así que la dirección todavía no responde. Ábrelo con topics-board serve, o déjalo en segundo plano con topics-board on.",
     off: {
       removed: (port: number): string =>
         `El panel ya no se publica en el puerto ${port}. Lo demás que publicas sigue igual.`,
@@ -291,9 +292,9 @@ Opciones:
   },
   service: {
     onlyMac:
-      "El arranque automático es solo para macOS. En este sistema abre el panel con topics-board serve.",
+      "El segundo plano es solo para macOS. En este sistema abre el panel con topics-board serve.",
     noRuntime:
-      "No se encuentra un Node 20 o posterior, ni Bun, que funcione al iniciar la sesión, fuera de un proyecto. Instala uno, por ejemplo con brew install node, y vuelve a intentar.",
+      "No se encuentra un Node 20 o posterior, ni Bun, que funcione fuera de un proyecto. Instala uno, por ejemplo con brew install node, y vuelve a intentar.",
     noLaunchctl: "No se encuentra launchctl, que es parte de macOS.",
     launchd: (reason: string): string =>
       `macOS no pudo hacerlo (${reason}). Mira si topics-board está desactivado en Ajustes del Sistema, General, Ítems de inicio, y vuelve a intentar.`,
@@ -302,9 +303,9 @@ Opciones:
     notOurs: (file: string): string =>
       `Ya hay algo con el nombre del panel y no lo puso topics-board: ${file}. No se tocó. Quítalo a mano y vuelve a intentar.`,
     portBusy: (port: number): string =>
-      `El puerto ${port} está ocupado, y el panel lo necesita. Si lo tienes abierto en una terminal, ciérralo. Si es otro programa, ciérralo o cambia «port» en board.json. Luego corre topics-board service install.`,
+      `El puerto ${port} está ocupado, y el panel lo necesita. Si lo tienes abierto en una terminal, ciérralo. Si es otro programa, ciérralo o cambia «port» en board.json. Luego corre topics-board on.`,
     busy: (lock: string): string =>
-      `Otro topics-board service está corriendo. Espera a que termine; si no hay ninguno, borra la carpeta ${lock}.`,
+      `Otro topics-board on u off está corriendo. Espera a que termine; si no hay ninguno, borra la carpeta ${lock}.`,
     disk: (path: string, reason: string): string =>
       `No se pudo trabajar en ${path}: ${reason}.`,
     stopping: (minutes: number): string =>
@@ -314,15 +315,13 @@ Opciones:
     restoring: "No funcionó. Volviendo a lo que había.",
     finishing:
       "Terminando el cambio de versión, para no dejar el panel cerrado. Después termina este comando.",
-    settingsLeft:
-      "No se pudo devolver «startAtLogin» a false en board.json. Cámbialo a mano.",
     edited: (file: string): string =>
       `${file} tenía cambios hechos a mano, y se reemplazó entero.`,
     restored: (version: string): string =>
       `Se deshizo la instalación, y corre otra vez la versión ${version}.`,
     notRestored: (log: string): string =>
-      `Se intentó volver a la versión anterior, pero el panel no responde. Ahora no corre ninguna. Mira ${log} y corre otra vez topics-board service install.`,
-    nothingLeft: "El arranque automático no quedó instalado.",
+      `Se intentó volver a la versión anterior, pero el panel no responde. Ahora no corre ninguna. Mira ${log} y corre otra vez topics-board on.`,
+    nothingLeft: "El panel no quedó en segundo plano.",
     asBefore:
       "Se deshizo la instalación. El servicio que había sigue instalado y detenido, como antes.",
     notStarted: (log: string, said: string): string =>
@@ -335,26 +334,28 @@ ${said}
 Más`
 } en ${log}`,
     installed: (version: string, port: number, page: string): string =>
-      `Listo: topics-board ${version} arranca con tu sesión y ya responde en http://127.0.0.1:${port}${page}`,
+      `Listo: topics-board ${version} quedó en segundo plano, en http://127.0.0.1:${port}${page}`,
     versioned: (names: string[]): string =>
-      `Solo se encontró en una carpeta de su versión: ${names.join(", ")}. Si lo actualizas, corre otra vez topics-board service install.`,
+      `Solo se encontró en una carpeta de su versión: ${names.join(", ")}. Si lo actualizas, corre otra vez topics-board on.`,
     missing: (names: string[]): string =>
-      `No se encuentra: ${names.join(", ")}. Si los instalas después, corre otra vez topics-board service install.`,
+      `No se encuentra: ${names.join(", ")}. Si los instalas después, corre otra vez topics-board on.`,
     otherSettings: (file: string): string =>
       `El servicio no ve XDG_CONFIG_HOME, así que usa la configuración de ${file}.`,
     badClaude: (folder: string): string =>
-      `CLAUDE_CONFIG_DIR dice «${folder}», que no es la ruta completa de una carpeta que exista, así que el servicio usa ~/.claude. Corrígela y corre otra vez topics-board service install.`,
+      `CLAUDE_CONFIG_DIR dice «${folder}», que no es la ruta completa de una carpeta que exista, así que el servicio usa ~/.claude. Corrígela y corre otra vez topics-board on.`,
     claude: (folder: string): string => `Carpeta de Claude: ${folder}`,
-    next: "Para ver cómo va: topics-board service status. Para abrirlo en el teléfono: topics-board link.",
-    removed:
-      "El panel ya no arranca con tu sesión. Se borraron su servicio y su copia del programa.",
+    next: "Sigue corriendo hasta que lo apagues con topics-board off (o board:off en tu repo) o reinicies el Mac. No arranca solo.",
+    atLogin:
+      "Lo dejó una versión anterior y arranca con tu sesión. Para que no: topics-board on, o topics-board off para apagarlo.",
+    inTerminal: "Hay uno abierto en una terminal: se cierra ahí, con Ctrl-C.",
+    removed: "El panel quedó apagado. Se borró su copia del programa.",
     linkStays:
       "Si lo publicaste para el teléfono, eso sigue. Para quitarlo: topics-board link --off.",
     notInstalled:
-      "El arranque automático no estaba instalado. Se instala con topics-board service install.",
+      "El panel no está en segundo plano. Se deja con topics-board on.",
     version: (version: string): string => `Versión instalada: ${version}`,
-    running: "Servicio: corriendo",
-    stopped: "Servicio: detenido",
+    running: "Segundo plano: corriendo",
+    stopped: "Segundo plano: apagado",
     lastExit: (code: string): string => `Última salida: ${code}`,
     port: (port: number, version: string | null): string =>
       `Puerto: ${port}, ${version === null ? "sin respuesta" : `responde la versión ${version}`}`,

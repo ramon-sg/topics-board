@@ -11,11 +11,11 @@ Un panel para los temas de [`issue-flow`](https://github.com/ramon-sg/issue-flow
 
 El panel y sus mensajes están en español. Corre en tu computador: no hay cuenta ni servidor nuestro.
 
-> **Versión inicial.** Los tests pasan en macOS y Linux, pero todavía no se ha usado en el día a día: falta probar en un equipo real el arranque con la sesión, el enlace de Tailscale desde un iPhone, la app instalada, y empezar y cerrar temas de verdad.
+> **Versión inicial.** Los tests pasan en macOS y Linux, pero todavía no se ha usado en el día a día: falta probar en un equipo real el segundo plano, el enlace de Tailscale desde un iPhone, la app instalada, y empezar y cerrar temas de verdad.
 
 ## Qué necesita
 
-- **macOS.** En Linux corren `serve` y `link`, pero no `service` ni `app`, y para empezar un tema hace falta cmux o el `open` de macOS, así que ahí el panel sirve para mirar y cerrar.
+- **macOS.** En Linux corren `serve` y `link`, pero no `on` ni `app`, y para empezar un tema hace falta cmux o el `open` de macOS, así que ahí el panel sirve para mirar y cerrar.
 - **Node 20 o posterior, o Bun.**
 - **`git`, y [`gh`](https://cli.github.com) con sesión** (`gh auth login`).
 - **[Claude Code](https://code.claude.com)**, que hace el trabajo de cada tema.
@@ -26,16 +26,18 @@ El panel y sus mensajes están en español. Corre en tu computador: no hay cuent
 
 Lo más simple es correr `npx agent-kitchen apply` en tu repo. Lo prepara para los temas, lo suma al panel y agrega estos comandos a su `package.json`:
 
-| Comando                  | Qué hace                                                    |
-| ------------------------ | ----------------------------------------------------------- |
-| `board:start`            | Abre el panel en esa terminal. Se cierra con Ctrl-C         |
-| `board:start:background` | Lo deja en segundo plano, y arranca con la sesión de tu Mac |
-| `board:stop`             | Detiene el que está en segundo plano, y ya no arranca solo  |
-| `board:status`           | Dice cómo va el que está en segundo plano                   |
+| Comando      | Qué hace                                                                  |
+| ------------ | ------------------------------------------------------------------------- |
+| `board`      | Abre el panel en esa terminal. Se cierra con Ctrl-C                       |
+| `board:on`   | Lo deja en segundo plano, hasta que lo apagues o reinicies                |
+| `board:off`  | Apaga el que está en segundo plano                                        |
+| `board:link` | Publica el panel en tu Tailscale y muestra el link y el QR para el iPhone |
 
-Córrelos con el gestor de tu repo, por ejemplo `npm run board:start` o `bun run board:start`. Te da la dirección del panel de ese repo.
+Córrelos con el gestor de tu repo, por ejemplo `npm run board` o `bun run board`. Te da la dirección del panel de ese repo.
 
-Sin `package.json`, los mismos comandos son `npx topics-board serve`, `service install`, `service remove` y `service status`.
+**Nada queda corriendo sin que lo pidas.** `apply` solo agrega los comandos: no abre el panel ni lo deja en segundo plano. Tampoco arranca con la sesión de tu Mac.
+
+Sin `package.json`, los mismos comandos son `npx topics-board serve`, `on`, `off` y `link`.
 
 ## Cómo funciona
 
@@ -57,10 +59,10 @@ Es uno solo por tres razones:
 
 **Qué significa eso al usarlo:**
 
-- Si corres `board:start` en un repo y el panel ya está abierto por otro, no se abre uno más: te dice que ya está abierto y te da la dirección de este repo.
-- Si lo abriste en una terminal, al cerrarla se cierra para todos los repos. Para que no dependa de una terminal, usa `board:start:background`.
-- `board:stop` también lo detiene para todos.
-- La dirección sin repo (`http://127.0.0.1:4790`) y la app del Mac muestran el último repo donde corriste `board:start` o `board:start:background`. Para ver otro en la app, corre `board:start` en ese repo.
+- Si corres `board` en un repo y el panel ya está abierto por otro, no se abre uno más: te dice que ya está abierto y te da la dirección de este repo.
+- Si lo abriste en una terminal, al cerrarla se cierra para todos los repos. Para que no dependa de una terminal, usa `board:on`.
+- `board:off` también lo apaga para todos.
+- La dirección sin repo (`http://127.0.0.1:4790`) y la app del Mac muestran el último repo donde corriste `board` o `board:on`. Para ver otro en la app, corre `board` en ese repo.
 - Si dos repos se llaman igual, el primero de los ajustes queda en `/shop` y el otro en `/dueño/shop`.
 
 **De dónde sale lo que muestra.** Los temas y grupos están en `docs/topics/` de cada repo. El panel los lee con el `issue-flow` de ese repo, mira sus issues y PR en GitHub, y busca en tu Mac los worktrees y las sesiones de Claude. No guarda una copia: si cierras el panel, no se pierde nada.
@@ -95,30 +97,32 @@ npx @ramon-sg/issue-flow@0.10.0 topics setup      # una vez por repo: lo deja li
 npx @ramon-sg/issue-flow@0.10.0 topics register   # una vez por equipo: anota dónde está el repo
 ```
 
-## Dejarlo siempre abierto
+## Dejarlo en segundo plano
 
-Es opcional: queda en segundo plano, sin tomar una terminal.
+Es opcional: queda abierto sin tomar una terminal, hasta que lo apagues o reinicies el Mac.
 
 ```sh
-topics-board service install   # arranca con la sesión de tu Mac, y ahora
-topics-board service status    # cómo va, y dónde está su registro
-topics-board service remove    # lo deshace
+topics-board on       # lo deja corriendo
+topics-board status   # cómo va, y dónde está su registro
+topics-board off      # lo apaga y borra su copia
 ```
 
-- Corre desde una copia propia, en `~/Library/Application Support/topics-board`. Después de actualizar `topics-board`, corre otra vez `service install`. Si la versión nueva no arranca, vuelve la anterior.
+- No arranca con tu sesión: después de reiniciar, corre otra vez `on` si lo quieres.
+- Corre desde una copia propia, en `~/Library/Application Support/topics-board`. Después de actualizar `topics-board`, corre otra vez `on`. Si la versión nueva no arranca, vuelve la anterior.
 - Si el panel se cae, macOS lo abre de nuevo.
-- Si usas `CLAUDE_CONFIG_DIR`, corre `service install` en una terminal que lo tenga: el panel y los agentes que abre usan esa carpeta. Si después cambia, instálalo otra vez.
-- Para cambiar el puerto: `topics-board link --off`, edita `port` en `board.json`, y después otra vez `service install` y `link`. Si olvidas el primer paso, los otros dos quitan el panel del puerto anterior, o te dan el comando si no pueden saber que era el panel.
+- Hasta la 0.2.0 sí arrancaba con la sesión. `on` y `off` quitan ese arranque.
+- Si usas `CLAUDE_CONFIG_DIR`, corre `on` en una terminal que lo tenga: el panel y los agentes que abre usan esa carpeta. Si después cambia, corre `on` otra vez.
+- Para cambiar el puerto: `topics-board link --off`, edita `port` en `board.json`, y después otra vez `on` y `link`. Si olvidas el primer paso, los otros dos quitan el panel del puerto anterior, o te dan el comando si no pueden saber que era el panel.
 
 ## Abrirlo desde el iPhone
 
 Necesitas Tailscale en el Mac y en el iPhone, con la misma cuenta, y iOS 16.4 o posterior.
 
-1. En el Mac, corre `topics-board link`. Muestra la dirección y un QR. Si tu red de Tailscale todavía no permite publicar, te da la página para activarlo.
+1. En el Mac, corre `board:link` en tu repo, o `topics-board link`. Muestra la dirección y un QR. Si tu red de Tailscale todavía no permite publicar, te da la página para activarlo.
 2. Escanea el QR con el iPhone y ábrelo en Safari.
 3. Toca Compartir y después «Agregar a inicio». El ícono lleva el nombre del repo y abre ese repo: agrega uno por cada repo que quieras tener a mano.
 
-`topics-board link --repo acme/widgets` muestra solo la dirección y el QR de ese repo.
+Dentro de un repo del panel muestra los de ese repo. Desde otra carpeta, usa `topics-board link --repo acme/widgets`.
 
 **Usa `https` si puedes.** Activa los certificados HTTPS en la [página de DNS de Tailscale](https://login.tailscale.com/admin/dns) y corre otra vez `topics-board link`. Si ya tenías el panel en el iPhone con `http`, borra ese ícono y agrega el nuevo. El nombre de tu Mac en Tailscale quedará en los registros públicos de certificados, que cualquiera puede leer: si dice algo que no quieres mostrar, cámbialo antes. Sin certificados el panel se publica con `http`, con [este límite](#seguridad-y-límites).
 
@@ -131,7 +135,7 @@ topics-board app install   # la arma y la deja en ~/Applications
 topics-board app remove    # la borra, con sus datos
 ```
 
-«Topics Board» es una ventana pequeña con el mismo panel, que abre el último repo donde corriste `board:start`. En el Dock muestra cuántos temas de ese repo te esperan. No reemplaza al panel: necesita `serve` o `service install`.
+«Topics Board» es una ventana pequeña con el mismo panel, que abre el último repo donde corriste `board`. En el Dock muestra cuántos temas de ese repo te esperan. No reemplaza al panel: necesita que esté abierto, con `serve` o con `on`.
 
 - **Tamaño:** descarga unos 120 MB y ocupa unos 250 MB. Armarla necesita 2 GB libres, macOS 13 o posterior, y Node 22.12 o posterior con npm, aunque uses Bun.
 - **El botón rojo la oculta**; ⌘Q la cierra. Ciérrala antes de instalarla de nuevo o de quitarla.
@@ -147,23 +151,21 @@ Están en `~/.config/agent-kitchen/board.json` en cada equipo (o bajo `XDG_CONFI
   "port": 4790,
   "terminal": "auto",
   "tailscale": false,
-  "startAtLogin": false,
   "repos": {
     "acme/widgets": { "path": "~/Projects/widgets", "permissions": "auto" }
   }
 }
 ```
 
-| Clave                 | Qué es                                                                         | Cómo se cambia                                  |
-| --------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------- |
-| `slots`               | Cuántos temas a la vez, de 1 a 20                                              | En el panel                                     |
-| `terminal`            | `cmux`, `default` (la del Mac) o `auto`: cmux si responde y, si no, la del Mac | En el panel                                     |
-| `port`                | De 1024 a 65535                                                                | A mano, [como arriba](#dejarlo-siempre-abierto) |
-| `tailscale`           | Si está publicado para tu teléfono                                             | `link` y `link --off`                           |
-| `current`             | El último repo donde se abrió el panel                                         | `board:start` en otro repo                      |
-| `startAtLogin`        | Si arranca con tu sesión                                                       | `service install` y `remove`                    |
-| `repos.*.path`        | Dónde está el repo                                                             | `issue-flow topics register`                    |
-| `repos.*.permissions` | Cuánto puede hacer Claude ahí sin preguntar: `auto` o `free`                   | Solo a mano                                     |
+| Clave                 | Qué es                                                                         | Cómo se cambia                                   |
+| --------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------ |
+| `slots`               | Cuántos temas a la vez, de 1 a 20                                              | En el panel                                      |
+| `terminal`            | `cmux`, `default` (la del Mac) o `auto`: cmux si responde y, si no, la del Mac | En el panel                                      |
+| `port`                | De 1024 a 65535                                                                | A mano, [como arriba](#dejarlo-en-segundo-plano) |
+| `tailscale`           | Si está publicado para tu teléfono                                             | `link` y `link --off`                            |
+| `current`             | El último repo donde se abrió el panel                                         | `board` en otro repo                             |
+| `repos.*.path`        | Dónde está el repo                                                             | `issue-flow topics register`                     |
+| `repos.*.permissions` | Cuánto puede hacer Claude ahí sin preguntar: `auto` o `free`                   | Solo a mano                                      |
 
 **`permissions`:** con `auto`, Claude trabaja con los límites que `claude-repo-guard` pone en ese repo; sin el guard, el panel no empieza temas ahí. Con `"free"`, Claude corre sin sandbox y no pregunta nada: puede hacer todo lo que tú puedes hacer en ese equipo. Por eso no se puede cambiar desde la página.
 
@@ -191,7 +193,7 @@ En este orden:
 
 1. `topics-board link --off`, con Tailscale encendido, y borra el ícono del iPhone.
 2. Cierra la app con ⌘Q y corre `topics-board app remove`.
-3. `topics-board service remove`.
+3. `topics-board off`.
 4. `npm rm -g topics-board`.
 5. Lo que queda: `rm -rf ~/.cache/topics-board ~/Library/Logs/topics-board`.
 6. `~/.config/agent-kitchen/board.json`, solo si ya no usas `issue-flow topics`: también guarda dónde están tus repos.

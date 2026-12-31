@@ -8,6 +8,7 @@ import { link } from "./link.js";
 import { messages } from "./messages.js";
 import { TERMINAL } from "./output.js";
 import { serve } from "./serve.js";
+import { repoHere } from "./opened-from.js";
 import { service } from "./service.js";
 
 /** The exit code of bad usage. */
@@ -62,8 +63,12 @@ const COMMAND = { env: process.env, ...TERMINAL };
 const COMMANDS: Partial<Record<string, (flags: Flags) => Promise<number>>> = {
   "app install": async () => manageApp("install", process.env, version()),
   "app remove": async () => manageApp("remove", process.env, version()),
-  link: async ({ off = false, repo }) =>
+  link: async ({ off = false, repo = repoHere(process.env)?.name }) =>
     link(off, { ...COMMAND, ...(repo !== undefined && { repo }) }),
+  on: async () => service("install", COMMAND),
+  off: async () => service("remove", COMMAND),
+  status: async () => service("status", COMMAND),
+  // NOTE: how they were called until 0.2.0, which agent-kitchen 0.18 left in package.json.
   "service install": async () => service("install", COMMAND),
   "service remove": async () => service("remove", COMMAND),
   "service status": async () => service("status", COMMAND),

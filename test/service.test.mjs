@@ -11,6 +11,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -30,6 +31,7 @@ import { Installed } from "../dist/installed.js";
 import { STOP_MS } from "../dist/server.js";
 import { service } from "../dist/service.js";
 import { mac } from "./fake-mac.mjs";
+import { until } from "./panel.mjs";
 import { launchctl } from "./fake-launchctl.mjs";
 import { OTHERS, tailscale, to, web } from "./fake-tailscale.mjs";
 
@@ -262,7 +264,8 @@ async function setup(context, more = {}) {
       ),
     run,
     support,
-    plist: join(
+    plist: `${support}.plist`,
+    oldPlist: join(
       home,
       "Library",
       "LaunchAgents",
@@ -292,7 +295,6 @@ test(
     assert.deepEqual(s.settings(), {
       port: s.port,
       other: 1,
-      startAtLogin: true,
     });
     const first = readFileSync(s.plist, "utf8");
     assert.equal(statSync(s.plist).mode & 0o777, 0o644);
@@ -339,13 +341,12 @@ test(
     assert.equal(s.l.loaded(), null);
     assert.ok(!existsSync(s.plist));
     assert.deepEqual(readdirSync(s.support), ["theirs.txt"]);
-    assert.equal(s.settings().startAtLogin, false);
     assert.match(s.said(), /topics-board link --off/);
     assert.deepEqual(s.t.changes(), []);
     await assert.rejects(s.health());
 
     assert.equal(await s.run("remove"), 0);
-    assert.match(s.said(), /no estaba instalado/);
+    assert.match(s.said(), /no está en segundo plano/);
   },
 );
 
@@ -422,20 +423,21 @@ test("a gh without a session under launchd is told, never its token", async (con
   assert.ok(!s.said().includes(TOKEN));
 });
 
-test("a plist that is not ours is not touched", async (context) => {
-  const s = await setup(context);
-  mkdirSync(dirname(s.plist), { recursive: true });
-  const theirs = "<plist><dict><key>Label</key></dict></plist>";
-  writeFileSync(s.plist, theirs);
+for (const where of ["plist", "oldPlist"]) {
+  test(`a ${where} that is not ours is not touched`, async (context) => {
+    const s = await setup(context);
+    mkdirSync(dirname(s[where]), { recursive: true });
+    const theirs = "<plist><dict><key>Label</key></dict></plist>";
+    writeFileSync(s[where], theirs);
 
-  for (const what of ["install", "remove"]) {
-    assert.equal(await s.run(what), 1);
-    assert.match(s.said(), /no lo puso topics-board/);
-    assert.equal(readFileSync(s.plist, "utf8"), theirs);
-  }
-  assert.deepEqual([s.l.changes(), existsSync(s.support)], [[], false]);
-  assert.equal(s.settings().startAtLogin, undefined);
-});
+    for (const what of ["install", "remove"]) {
+      assert.equal(await s.run(what), 1);
+      assert.match(s.said(), /no lo puso topics-board/);
+      assert.equal(readFileSync(s[where], "utf8"), theirs);
+    }
+    assert.deepEqual([s.l.changes(), existsSync(s.support)], [[], false]);
+  });
+}
 
 test("a service with that name from another file is not touched", async (context) => {
   const s = await setup(context);
@@ -470,13 +472,12 @@ test("a first install that does not start says why and leaves nothing", async (c
   assert.match(s.said(), /se rompió/);
   assert.doesNotMatch(s.said(), /from before/);
   assert.ok(s.said().includes(s.log));
-  assert.match(s.said(), /no quedó instalado/);
+  assert.match(s.said(), /no quedó en segundo plano/);
   assert.equal(s.l.loaded(), null);
   assert.deepEqual(
     [existsSync(s.plist), existsSync(s.support)],
     [false, false],
   );
-  assert.notEqual(s.settings().startAtLogin, true);
 });
 
 for (const version of ["1.1.0", "1.0.0"]) {
@@ -500,64 +501,9 @@ for (const version of ["1.1.0", "1.0.0"]) {
       });
       assert.equal(readFileSync(s.plist, "utf8"), plist);
       assert.deepEqual(readdirSync(s.support).sort(), ["1.0.0", "current"]);
-      assert.equal(s.settings().startAtLogin, true);
     },
   );
 }
-
-test(
-  "with board.json locked the panel that runs is not touched",
-  withLsof,
-  async (context) => {
-    const s = await setup(context);
-    await s.run("install");
-    const { pid } = s.l.loaded();
-    mkdirSync(`${s.board}.lock`);
-    writeFileSync(join(`${s.board}.lock`, "pid"), String(process.pid));
-    s.release("1.1.0");
-
-    assert.equal(await s.run("install"), 1);
-    assert.match(s.said(), /Otro proceso/);
-    assert.deepEqual([s.l.loaded().pid, s.l.changes()], [pid, ["bootstrap"]]);
-    assert.deepEqual(await s.health(), {
-      ok: true,
-      name: "topics-board",
-      version: "1.0.0",
-    });
-    assert.deepEqual(readdirSync(s.support).sort(), ["1.0.0", "current"]);
-  },
-);
-
-test(
-  "settings that cannot be put back do not stop the old panel from coming back",
-  withLsof,
-  async (context) => {
-    const s = await setup(context);
-    await s.run("install");
-    writeFileSync(
-      s.board,
-      JSON.stringify({ port: s.port, startAtLogin: false }),
-    );
-    s.release("1.1.0");
-    s.breakIt();
-    const lines = [];
-    const say = (line) => {
-      lines.push(line);
-      if (!/No funcionó/.test(line)) return;
-      mkdirSync(`${s.board}.lock`);
-      writeFileSync(join(`${s.board}.lock`, "pid"), String(process.pid));
-    };
-
-    assert.equal(await s.run("install", { times: QUICK, say, warn: say }), 1);
-    assert.match(lines.join("\n"), /corre otra vez la versión 1\.0\.0/);
-    assert.match(lines.join("\n"), /startAtLogin/);
-    assert.deepEqual(await s.health(), {
-      ok: true,
-      name: "topics-board",
-      version: "1.0.0",
-    });
-  },
-);
 
 for (const [signal, code, isBroken] of [
   ["SIGINT", 130, false],
@@ -675,7 +621,7 @@ test("of two installs at once, one goes on and the other says so", async (contex
   );
 
   assert.deepEqual([...codes].sort(), [0, 1]);
-  assert.match(said[codes.indexOf(1)].join("\n"), /Otro topics-board service/);
+  assert.match(said[codes.indexOf(1)].join("\n"), /Otro topics-board on/);
   assert.deepEqual(await s.health(), {
     ok: true,
     name: "topics-board",
@@ -767,10 +713,7 @@ test("a support folder that is a link stays, and the rest is removed", async (co
 
   assert.equal(await s.run("remove"), 0, s.said());
   assert.deepEqual([readlinkSync(s.support), readdirSync(real)], [real, []]);
-  assert.deepEqual(
-    [existsSync(s.plist), s.settings().startAtLogin],
-    [false, false],
-  );
+  assert.ok(!existsSync(s.plist));
 });
 
 test(
@@ -807,7 +750,7 @@ test("a runtime in a folder of its version is warned of", async (context) => {
   if (process.versions.bun !== undefined) return;
 
   assert.equal(await s.run("install", { runtimes: [join(folder, "node")] }), 0);
-  assert.match(s.said(), /service install/);
+  assert.match(s.said(), /topics-board on/);
 });
 
 test("in another system the service says it is only for macOS", async (context) => {
@@ -827,3 +770,97 @@ test("a log over 1 MB starts again with the service", async (context) => {
   assert.equal(await s.run("install"), 0, s.said());
   assert.ok(statSync(s.log).size < 10_000);
 });
+
+test("nothing is left where macOS starts it with the session", async (context) => {
+  const s = await setup(context);
+  assert.equal(await s.run("install"), 0, s.said());
+  assert.ok(!existsSync(s.oldPlist));
+  assert.match(s.said(), /No arranca solo/);
+  assert.match(s.said(), /board:off/);
+});
+
+/** Leaves it as 0.2.0 did: with its file among those macOS starts with the session. */
+const asBefore = async (s) => {
+  assert.equal(await s.run("install"), 0, s.said());
+  mkdirSync(dirname(s.oldPlist), { recursive: true });
+  renameSync(s.plist, s.oldPlist);
+  s.l.load({ ...s.l.loaded(), plist: s.oldPlist });
+};
+
+test("one that started with the session is told, and turned off whole", async (context) => {
+  const s = await setup(context);
+  await asBefore(s);
+  assert.equal(await s.run("status"), 0, s.said());
+  assert.match(s.said(), /arranca con tu sesión/);
+
+  assert.equal(await s.run("remove"), 0, s.said());
+  assert.equal(s.l.loaded(), null);
+  assert.deepEqual(
+    [s.plist, s.oldPlist, s.support].map((path) => existsSync(path)),
+    [false, false, false],
+  );
+});
+
+for (const isBroken of [false, true]) {
+  test(
+    `on over one that started with the session leaves it without that${isBroken ? ", also if the new one fails" : ""}`,
+    withLsof,
+    async (context) => {
+      const s = await setup(context);
+      await asBefore(s);
+      s.release("1.1.0");
+      if (isBroken) s.breakIt();
+      const times = isBroken ? { times: QUICK } : {};
+      assert.equal(await s.run("install", times), isBroken ? 1 : 0, s.said());
+      assert.deepEqual(
+        [existsSync(s.oldPlist), s.l.loaded().plist],
+        [false, s.plist],
+      );
+      const { version } = await s.health();
+      assert.equal(version, isBroken ? "1.0.0" : "1.1.0");
+    },
+  );
+}
+
+test("off with one open in a terminal says where it is closed", async (context) => {
+  const s = await setup(context);
+  const server = createServer((socket) => {
+    const body = '{"ok":true,"name":"topics-board","version":"1.0.0"}';
+    socket.on("error", () => {});
+    socket.end(
+      `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`,
+    );
+  });
+  await new Promise((done) => server.listen(s.port, "127.0.0.1", done));
+  context.after(() => server.close());
+  assert.equal(await s.run("remove"), 0);
+  assert.match(s.said(), /Ctrl-C/);
+});
+
+test(
+  "the real launchd starts from a file that is not in LaunchAgents",
+  {
+    // NOTE: only where the computer is thrown away afterwards.
+    skip:
+      process.platform === "darwin" && process.env.GITHUB_ACTIONS === "true"
+        ? false
+        : "only in the CI of macOS",
+  },
+  async (context) => {
+    const { tmp } = mac(context);
+    const label = "com.ramon-sg.topics-board-test";
+    const domain = `gui/${process.getuid()}`;
+    const file = join(tmp, "one.plist");
+    const text = plistOf({ ...PLACES, runtime: "/bin/sleep", cli: "60" })
+      .replace("com.ramon-sg.topics-board", label)
+      .replace("<string>serve</string>", "")
+      .replaceAll(PLACES.log, join(tmp, "log"));
+    writeFileSync(file, text, { mode: 0o644 });
+    const tell = (...args) => execFileSync("/bin/launchctl", args);
+    tell("bootstrap", domain, file);
+    context.after(() => tell("bootout", `${domain}/${label}`));
+    const look = () => String(tell("print", `${domain}/${label}`));
+    assert.match(look(), /^\tpath = .+one\.plist$/mu);
+    await until(async () => /^\tstate = running$/mu.test(look()), 10_000);
+  },
+);

@@ -99,7 +99,6 @@ const input = (repos, more = {}) => ({
     port: 4999,
     terminal: "auto",
     tailscale: false,
-    startAtLogin: false,
     repos: {
       "acme/widgets": { path: "/work/widgets", permissions: "auto" },
       "acme/api": { path: "/work/api", permissions: "auto" },
