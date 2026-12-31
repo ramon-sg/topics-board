@@ -46,6 +46,8 @@ export interface Config {
   port: number;
   terminal: (typeof TERMINALS)[number];
   tailscale: boolean;
+  /** Whether `serve` opens the Mac app, if it is installed. */
+  app: boolean;
   /** By `owner/name`, as written. */
   repos: Record<string, RepoConfig>;
   /** Why each repo that cannot be used is not in `repos`, by `owner/name`, for the user. */
@@ -59,18 +61,18 @@ export interface Config {
 /** The settings that are changed from here: all but the repos. */
 export type Settings = Omit<
   Config,
-  "repos" | "repoProblems" | "names" | "current"
+  "repos" | "repoProblems" | "names" | "current" | "app"
 >;
 
 /** The file cannot be used as it is; the message says why. */
 export class ConfigError extends Error {}
 
-/** The settings of a file that says nothing. Publishing is off. */
+/** The settings of a file that says nothing. It is published if there is Tailscale. */
 const DEFAULTS: Settings = {
   slots: 10,
   port: 4790,
   terminal: "auto",
-  tailscale: false,
+  tailscale: true,
 };
 
 /** The most topics worked on at once. */
@@ -276,7 +278,7 @@ function reposOf(
   value: unknown,
   env: NodeJS.ProcessEnv,
   refuse: Refuse,
-): Omit<Config, keyof Settings | "current"> {
+): Omit<Config, keyof Settings | "app" | "current"> {
   if (!isObject(value)) return refuse("repos", messages.expected.object);
   const repos: Array<[string, RepoConfig]> = [];
   const problems: Array<[string, string]> = [];
@@ -328,6 +330,7 @@ function configOf(
     port = DEFAULTS.port,
     terminal = DEFAULTS.terminal,
     tailscale = DEFAULTS.tailscale,
+    app = true,
     repos = {},
     current,
   } = data;
@@ -339,6 +342,7 @@ function configOf(
     port: integer(port, "port", [MIN_PORT, MAX_PORT], refuse),
     terminal: oneOf(terminal, "terminal", TERMINALS, refuse),
     tailscale: flag(tailscale, "tailscale", refuse),
+    app: flag(app, "app", refuse),
     ...known,
     // NOTE: only where to go first, so a wrong one is no reason to refuse the file.
     current: known.names.find((name) => name === current) ?? null,

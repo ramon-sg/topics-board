@@ -1,7 +1,12 @@
 /** @file The page, from the data to HTML. Everything here is pure and escapes through `html`. */
-import type { BoardConcession, BoardStub, Card } from "../src/board.js";
+import { nameOfRepo } from "../src/address.js";
+import type {
+  BoardConcession,
+  BoardGroup,
+  BoardStub,
+  Card,
+} from "../src/board.js";
 import { html, withCode, type Html } from "./html.js";
-import { renderRepo } from "./repos.js";
 import {
   cardsOf,
   closableKeys,
@@ -19,16 +24,8 @@ import {
 import { texts } from "./texts.js";
 import { button, renderTicket, shortRepo, statusOf } from "./topic.js";
 
-/** The arrow of what opens a sheet to choose. */
-const ARROW = html`<svg viewBox="0 0 24 24" aria-hidden="true">
-  <path d="m6 9 6 6 6-6" />
-</svg>`;
-
 /** How many things half done are shown at first. */
 const FIRST_HALVES = 3;
-
-/** How many groups fit on the Mac beside the one for all, before the rest go in a sheet. */
-const MOST_GROUPS = 7;
 
 /** Something in a list that keeps its place on the page while it does not change. */
 export interface Item {
@@ -77,92 +74,85 @@ function renderBar(done: number, going: number, total: number): Html {
 }
 
 /**
- * How far a group is.
- * @param title - Its name.
- * @param cards - Its topics.
- * @returns It.
- */
-function renderProgress(title: string, cards: Card[]): Html {
-  const { progress, going, waiting } = texts.groups;
-  const tally = tallyOf(cards);
-  const said = [progress(tally.done, tally.total), going(tally.going)];
-  if (tally.yours > 0) said.push(waiting(tally.yours));
-
-  return html`<strong>${title}</strong
-    >${renderBar(tally.done, tally.going, tally.total)}<span
-      >${said.join(", ")}</span
-    >`;
-}
-
-/**
- * The button that chooses a group.
+ * An option of the groups.
  * @param view - What the page shows.
- * @param group - Which one.
- * @param group.key - Its key; null for all of them.
- * @param group.title - Its name.
+ * @param key - The key of the group; null for all.
+ * @param title - Its name.
  * @returns It.
  */
-export function renderGroupCard(
-  view: View,
-  group: { key: string | null; title: string },
-): Html {
-  const { key, title } = group;
-  const cards = cardsOf({ board: view.board, group: key });
-
-  return html`<button
-    type="button"
-    class="g"
-    data-do="group"
-    data-on="${key}"
-    aria-pressed="${String(view.group === key)}"
-  >
-    ${renderProgress(title, cards)}
-  </button>`;
+function groupOption(view: View, key: string | null, title: string): Html {
+  return html`<option value="${key}" ${view.group === key && html` selected`}>
+    ${title}
+  </option>`;
 }
 
 /**
- * Where the group is chosen: one button on the phone, a card for each one on the Mac.
+ * Where the group is chosen, and how far it is.
  * @param view - What the page shows.
  * @returns It; nothing without groups.
  */
 export function renderGroups(view: View): Html {
-  const { groups } = view.board;
-  if (groups.length === 0) return html``;
-  const { all, more, moreFinished } = texts.groups;
-  const chosen = groups.find(({ key }) => key === view.group);
+  if (view.board.groups.length === 0) return html``;
+  const said = texts.groups;
   const { active, finished } = splitGroups(view.board);
-  const isLong = active.length > MOST_GROUPS;
-  const first = isLong ? active.slice(0, MOST_GROUPS - 1) : active;
-  const shown =
-    chosen === undefined || first.includes(chosen) ? first : [chosen, ...first];
+  const tally = tallyOf(cardsOf(view));
+  const count = [
+    said.progress(tally.done, tally.total),
+    said.going(tally.going),
+  ].join(", ");
 
-  return html`<button
-      type="button"
-      class="g pick"
-      data-do="groups"
-      aria-haspopup="dialog"
-    >
-      ${renderProgress(chosen?.title ?? all, cardsOf(view))}${ARROW}
-    </button>
-    ${[{ key: null, title: all }, ...shown].map((group) => renderGroupCard(view, group))}
-    ${(isLong || finished.length > 0) && html`<button type="button" class="g rest" data-do="groups" data-on="rest" aria-haspopup="dialog">${isLong ? more(groups.length) : moreFinished(finished.length)}</button>`}`;
+  /**
+   * Some groups under a name.
+   * @param name - It.
+   * @param groups - Them.
+   * @returns Them; nothing without any.
+   */
+  const part = (name: string, groups: BoardGroup[]): Html =>
+    html`${
+      groups.length > 0 &&
+      html`<optgroup label="${name}">
+        ${groups.map(({ key, title }) => groupOption(view, key, title))}
+      </optgroup>`
+    }`;
+
+  return html`<label for="group">${said.label}</label>
+    <select id="group" data-do="pick-group">
+      ${groupOption(view, null, said.all)}${part(said.active, active)}${part(said.finished, finished)}
+    </select>
+    <div class="far">
+      ${renderBar(tally.done, tally.going, tally.total)}
+      <p>${count}</p>
+    </div>`;
 }
 
 /**
- * The title of the page and how many slots are left.
+ * The name of the repo and whether something waits for the person.
  * @param view - What the page shows.
  * @returns It.
  */
 export function renderTop(view: View): Html {
-  const { waiting, nothing, slots, loading } = texts.top;
-  const { used, total } = view.board.slots;
+  const { waiting, nothing, loading } = texts.top;
   const { length } = sectionCards(view, "yours");
-
   const none = isFirstRead(view) ? loading : nothing;
+  const { repo } = view;
 
-  return html`${renderRepo(view.repo)}
-    <h1>${length === 0 ? none : waiting(length)}</h1>
-    <p>${slots(used, total)}</p>`;
+  return html`<h1>${repo === null ? texts.title : nameOfRepo(repo)}</h1>
+    <p class="${length > 0 && "hot"}">
+      ${length === 0 ? none : waiting(length)}
+    </p>`;
+}
+
+/**
+ * What the topics of a section are.
+ * @param view - What the page shows.
+ * @param section - Which one.
+ * @returns It.
+ */
+export function renderWhy(view: View, section: Exclude<Tab, "topics">): Html {
+  const { sections } = texts;
+  const { used, total } = view.board.slots;
+
+  return html`${section === "next" ? sections.next.why(Math.max(0, total - used)) : sections[section].why}`;
 }
 
 /** Why the panel does not answer, if it said it. */

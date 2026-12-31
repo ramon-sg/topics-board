@@ -11,6 +11,7 @@ import {
   renderOffline,
   renderPlans,
   renderTop,
+  renderWhy,
   renderWarnings,
   type Trouble,
 } from "./render.js";
@@ -22,6 +23,7 @@ import {
   boardOf,
   chosenGroup,
   COLUMNS,
+  isFirstRead,
   isNewer,
   sectionCards,
   seenRepo,
@@ -147,12 +149,12 @@ export class Page {
   #opener: string | null = null;
 
   constructor() {
-    const { sections, groups, refresh, settings } = texts;
+    const { sections, refresh, settings } = texts;
     for (const tab of TABS) {
       part(`title-${tab}`).textContent = sections[tab].title;
     }
 
-    name("groups", groups.label);
+    part("idle").textContent = sections.idle;
     name("nav", sections.label);
     name("refresh", refresh.label);
     name("settings", settings.title);
@@ -239,6 +241,10 @@ export class Page {
     this.#drawTools(view);
     part("main").hidden = view === null;
     part("nav").hidden = view === null;
+    const isFirst = view !== null && isFirstRead(view);
+    part("skeleton").hidden =
+      this.trouble !== null || (view !== null && !isFirst);
+    document.body.toggleAttribute("data-first", isFirst);
     if (view === null) {
       const { loading, noBoard, firstRead } = texts.top;
       const isLost = this.trouble !== null;
@@ -256,6 +262,7 @@ export class Page {
     if (isMissing) {
       part("main").hidden = true;
       part("nav").hidden = true;
+      part("skeleton").hidden = true;
       document.title = texts.title;
       if (this.dialog.open) this.close();
       patch(part("top"), html`<h1>${texts.repos.missing}</h1>`);
@@ -271,10 +278,13 @@ export class Page {
     document.title = length === 0 ? title : `(${length}) ${title}`;
     patch(part("top"), renderTop(view));
     patch(part("notices"), renderNotices(view));
-    patch(part("groups"), renderGroups(view));
+    this.#drawGroups(view);
     patch(part("close-many"), renderCloseMany(view));
     for (const section of COLUMNS) {
       const list = part(`list-${section}`);
+      const { length: count } = sectionCards(view, section);
+      part(section).toggleAttribute("data-none", count === 0);
+      patch(part(`why-${section}`), renderWhy(view, section));
       patchList(list, renderColumn(view, section), this.#held());
     }
 
@@ -288,6 +298,16 @@ export class Page {
     }
 
     this.onDraw();
+  }
+
+  /**
+   * Shows the groups. What a person chose in a list no longer follows its HTML, so it is set.
+   * @param view - What the page shows.
+   */
+  #drawGroups(view: View): void {
+    patch(part("groups"), renderGroups(view));
+    const select = document.querySelector<HTMLSelectElement>("#group");
+    if (select !== null) select.value = view.group ?? "";
   }
 
   /**

@@ -26,12 +26,13 @@ The panel and its messages are in Spanish. It runs on your computer: there is no
 
 The simplest way is to run `npx agent-kitchen apply` in your repo. It gets it ready for topics, adds it to the panel and puts these scripts in its `package.json`:
 
-| Script       | What it does                                                                       |
-| ------------ | ---------------------------------------------------------------------------------- |
-| `board`      | Opens the panel in that terminal. Ctrl-C ends it                                   |
-| `board:on`   | Keeps it in the background, until you turn it off or restart                       |
-| `board:off`  | Turns off the one in the background                                                |
-| `board:link` | Publishes the panel on your Tailscale and shows the link and the QR for the iPhone |
+| Script       | What it does                                                                                                     |
+| ------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `board`      | Opens the panel in that terminal, with the link and the QR for the phone if you have Tailscale. Ctrl-C closes it |
+| `board:on`   | Keeps it in the background, until you turn it off or restart                                                     |
+| `board:off`  | Turns off the one in the background                                                                              |
+| `board:link` | Shows the link and the QR again, and publishes it again if you had taken it away                                 |
+| `board:app`  | Installs the [Mac app](#the-mac-app)                                                                             |
 
 Run them with your repo's package manager, such as `npm run board` or `bun run board`. It gives you the address of that repo's panel.
 
@@ -65,19 +66,22 @@ It is only one for three reasons:
 - The address without a repo (`http://127.0.0.1:4790`) and the Mac app show the last repo where you ran `board` or `board:on`. To see another one in the app, run `board` in that repo.
 - If two repos have the same name, the first one in the settings is at `/shop` and the other one at `/owner/shop`.
 
-**Where what it shows comes from.** Topics and groups are in `docs/topics/` of each repo. The panel reads them with that repo's `issue-flow`, looks at its issues and PRs on GitHub, and looks for the worktrees and the Claude sessions on your Mac. It keeps no copy: if you close the panel, nothing is lost.
+**Where what it shows comes from.** Topics and groups are in `docs/topics/` of each repo. The panel reads them with that repo's `issue-flow`, looks at its issues and PRs on GitHub, and looks for the worktrees and the Claude sessions on your Mac. It keeps the last thing it read in `~/.cache/topics-board`, to show it at once when you open it while it reads what is new. It is only a copy: if you delete it, nothing is lost.
 
 **The columns:**
 
 | Column                       | What it has                                                                                        |
 | ---------------------------- | -------------------------------------------------------------------------------------------------- |
 | Te toca (your turn)          | What waits for you: a PR ready for your OK, an agent that stopped or a topic that is left to close |
-| Trabajando (in progress)     | What an agent is doing                                                                             |
+| En curso (in progress)       | What an agent is doing, or what was paused: it has an open PR and no session on your Mac           |
 | Por empezar (ready to start) | The free topics, which wait for no other                                                           |
+
+On the Mac, a column with no topics is not shown. At the top you choose the group to see, and each browser remembers the last one.
 
 **The buttons:**
 
 - **Empezar** (start) opens a terminal with Claude working on that topic, if there is a free slot.
+- **Seguir con Claude** (go on) opens the session of a paused topic again.
 - **Decisiones** (decisions) shows what the agent decided on its own, the riskiest first.
 - **Cerrar** (close) deletes the worktree of a finished topic, after [these checks](#closing-a-topic).
 
@@ -118,11 +122,13 @@ topics-board off      # turns it off and deletes its copy
 
 You need Tailscale on the Mac and on the iPhone, with the same account, and iOS 16.4 or later.
 
-1. On the Mac, run `board:link` in your repo, or `topics-board link`. It shows the address and a QR. If your tailnet does not allow publishing yet, it gives you the page to turn it on.
+1. On the Mac, run `board` in your repo. If it finds Tailscale, it publishes the panel on your network and shows the link and a QR. If your network does not allow publishing yet, it gives you the page to turn it on.
 2. Scan the QR with the iPhone and open it in Safari.
 3. Tap Share and then "Add to Home Screen" («Agregar a inicio»). The icon has the name of the repo and opens that repo: add one for each repo you want at hand.
 
-Inside a repo of the panel it shows those of that repo. From another folder, use `topics-board link --repo acme/widgets`.
+`board:link` shows them again. From another folder, use `topics-board link --repo acme/widgets`.
+
+**If you do not want it on Tailscale:** `topics-board link --off` keeps it that way (`"tailscale": false` in the settings). For one time only, use `topics-board serve --no-tailscale`, or `topics-board on --no-tailscale` in the background.
 
 **Use `https` if you can.** Turn on HTTPS certificates in the [DNS page of Tailscale](https://login.tailscale.com/admin/dns) and run `topics-board link` again. If the panel was already on the iPhone with `http`, delete that icon and add the new one. Your Mac's name in Tailscale will be in the public certificate logs, which anyone can read: if it says something you do not want to show, change it first. Without certificates the panel is published with `http`, with [this limit](#security-and-limits).
 
@@ -134,6 +140,8 @@ The address does not change, and it is also in the panel's settings. It answers 
 topics-board app install   # builds it and puts it in ~/Applications
 topics-board app remove    # deletes it and its data
 ```
+
+**It opens by itself with `board`.** If you do not want it, use `topics-board serve --no-app` that time, or write `"app": false` in the [settings](#settings). In the background, with `on`, it does not open by itself.
 
 "Topics Board" is a small window on the same panel, which opens the last repo where you ran `board`. The Dock shows how many topics of that repo wait for you. It does not replace the panel: it needs to be open, with `serve` or with `on`.
 
@@ -150,7 +158,8 @@ They are in `~/.config/agent-kitchen/board.json` on each computer (or under `XDG
   "slots": 10,
   "port": 4790,
   "terminal": "auto",
-  "tailscale": false,
+  "tailscale": true,
+  "app": true,
   "repos": {
     "acme/widgets": { "path": "~/Projects/widgets", "permissions": "auto" }
   }
@@ -162,7 +171,8 @@ They are in `~/.config/agent-kitchen/board.json` on each computer (or under `XDG
 | `slots`               | How many topics at once, from 1 to 20                                                      | In the panel                                    |
 | `terminal`            | `cmux`, `default` (the Mac's own) or `auto`: cmux if it answers and, if not, the Mac's own | In the panel                                    |
 | `port`                | From 1024 to 65535                                                                         | By hand, [as above](#keep-it-in-the-background) |
-| `tailscale`           | Whether it is published for your phone                                                     | `link` and `link --off`                         |
+| `tailscale`           | Whether it is published for your phone when there is Tailscale. Yes by default             | `link` and `link --off`                         |
+| `app`                 | Whether `board` opens the Mac app when it is installed. Yes by default                     | By hand                                         |
 | `current`             | The last repo the panel was opened from                                                    | `board` in another repo                         |
 | `repos.*.path`        | Where the repo is                                                                          | `issue-flow topics register`                    |
 | `repos.*.permissions` | How much Claude may do there without asking: `auto` or `free`                              | Only by hand                                    |

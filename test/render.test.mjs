@@ -13,6 +13,7 @@ import {
   renderOffline,
   renderPlans,
   renderTop,
+  renderWhy,
 } from "../dist/web/render.js";
 import { renderMissing } from "../dist/web/repos.js";
 import { renderSheet } from "../dist/web/sheets.js";
@@ -159,7 +160,6 @@ test("HTML in the name and the texts of a group is text", () => {
   const view = viewOf(boardOf([topic("list")], { patch }));
   isText(flat(renderGroups(view)));
   isText(flat(renderPlans(view)));
-  isText(flat(renderSheet({ kind: "groups" }, view)));
 });
 
 test("HTML in a decision, a problem, a failure and a file is text", () => {
@@ -241,8 +241,8 @@ test("nothing is written with a style or an inline script", () => {
 
 test("each empty section says so", () => {
   const view = viewOf(boardOf([topic("list", "blocked")]));
-  assert.match(column(view, "yours"), /Todo revisado y cerrado/u);
-  assert.match(column(view, "working"), /Nadie está trabajando\./u);
+  assert.match(column(view, "yours"), /Empieza un tema nuevo/u);
+  assert.match(column(view, "working"), /No hay temas en curso\./u);
   assert.match(column(view, "next"), /No hay temas libres/u);
   assert.match(flat(renderTop(view)), /Nada te espera/u);
   assert.match(
@@ -298,10 +298,10 @@ test("an alive session is answered in Claude, or in the terminal without a link"
   const local = card(board, { session: { url: null, waiting: false } });
   const text = column(viewOf(local), "yours");
   assert.match(text, /Está en la terminal de tu Mac/u);
-  assert.doesNotMatch(text, /Responder|Retomar/u);
+  assert.doesNotMatch(text, /Responder|Seguir con Claude/u);
 
   const ended = column(viewOf(board), "yours");
-  assert.match(ended, /data-do="resume"[^>]*>Retomar</u);
+  assert.match(ended, /data-do="resume"[^>]*>Seguir con Claude</u);
   assert.doesNotMatch(ended, /Responder/u);
 });
 
@@ -551,22 +551,37 @@ test("the settings show the link only if there is one", () => {
   assert.match(sheet({}), /acme\/widgets.*Automático/su);
 });
 
-test("a finished group goes apart", () => {
+test("the groups are always in a list: the finished ones apart, and the chosen one marked", () => {
   const board = boardOf([topic("list")]);
   const [group] = board.groups;
-  const view = viewOf({
-    ...board,
-    groups: [
-      group,
-      { ...group, key: "a/b:old", title: "Viejo", finished: true },
-    ],
-  });
-  assert.doesNotMatch(flat(renderGroups(view)), /Viejo/u);
-  assert.match(flat(renderGroups(view)), /Ver 1 grupo terminado/u);
-  assert.match(
-    flat(renderSheet({ kind: "groups" }, view)),
-    /Terminados.*Viejo/su,
-  );
+  const old = { ...group, key: "a/b:old", title: "Viejo", finished: true };
+  const view = viewOf({ ...board, groups: [group, old] });
+  const all = flat(renderGroups(view));
+  assert.match(all, /<select id="group"/u);
+  assert.match(all, /<option value="" selected>Todos los grupos</u);
+  assert.match(all, /<optgroup label="Terminados"><option value="a\/b:old">/u);
+  assert.match(all, /0 de 1 hecho, 0 en curso/u);
+
+  const one = flat(renderGroups({ ...view, group: "a/b:old" }));
+  assert.match(one, /<option value="a\/b:old" selected>Viejo</u);
+  assert.equal(one.match(/ selected/gu).length, 1);
+});
+
+test("a topic with an open PR and no session is paused, not being worked on", () => {
+  const board = boardOf([
+    topic("list", "with-issue", { prs: [pr({ draft: true })] }),
+  ]);
+  const text = column(viewOf(board), "working");
+  assert.match(text, /En pausa/u);
+  assert.match(text, /Seguir con Claude/u);
+});
+
+test("each column says what it has, and the free slots", () => {
+  const view = viewOf(boardOf([topic("list")]));
+  assert.match(flat(renderWhy(view, "yours")), /Necesitan algo de ti/u);
+  assert.match(flat(renderWhy(view, "next")), /Puedes empezar 10 más/u);
+  const board = { ...view.board, slots: { used: 12, total: 10 } };
+  assert.match(flat(renderWhy({ ...view, board }, "next")), /máximo/u);
 });
 
 test("without connection it says from when is what is shown", () => {
@@ -588,7 +603,7 @@ test("the page has the name of its repo and nothing of the others", () => {
     names: ["acme/widgets", "acme/shop"],
   });
   const text = flat(renderTop(view));
-  assert.match(text, /<span class="repo">widgets<\/span>/u);
+  assert.match(text, /<h1>widgets<\/h1>/u);
   assert.doesNotMatch(text, /shop/u);
   assert.match(flat(renderMissing()), /npx agent-kitchen apply/u);
 });

@@ -121,6 +121,13 @@ function workingStatus(card: Card, ago: string): Status {
     return { text: status.starting, short: short.starting, tone: "calm" };
   }
 
+  // NOTE: its PR is open and nobody is on it here: it goes on only if the person resumes it.
+  if (canResume(card)) {
+    const text = status.paused(ago.replace(",", ""));
+
+    return { text, short: short.paused, tone: "warm" };
+  }
+
   const isMoving = card.prs.length > 0;
   const early = card.session === null ? status.noSession : status.justStarted;
 

@@ -57,6 +57,8 @@ for (const args of [
   ["app", "install", "--port", "5000"],
   ["link", "more"],
   ["serve", "--off"],
+  ["on", "--no-app"],
+  ["link", "--no-tailscale"],
   ["serve", "--repo", "acme/widgets"],
   ["link", "--off", "--repo", "acme/widgets"],
   ["service"],
@@ -289,7 +291,7 @@ test("when an upgrade removes its runtime the panel ends, to be started again", 
   writeFileSync(
     main,
     `import { serve } from ${JSON.stringify(join(ROOT, "dist/serve.js"))};
-process.exit(await serve(process.env, 0, "9.9.9", {
+process.exit(await serve(process.env, { port: 0 }, "9.9.9", {
   file: ${JSON.stringify(runtime)},
   checkMs: 50,
 }));`,
@@ -340,4 +342,50 @@ test("a package without its page says so, not that the port is wrong", async (co
   assert.equal(await panel.end, 1);
   assert.match(panel.err, /^El paquete de topics-board está incompleto/);
   assert.doesNotMatch(panel.err, /puerto/);
+});
+
+test("with Tailscale it is published by itself and shows its address for the phone, unless it is told not to", async (context) => {
+  const s = mac(context);
+  const t = tailscale(s);
+  const home = join(s.tmp, "home");
+  const folder = join(home, ".config", "agent-kitchen");
+  const repo = join(s.tmp, "shop");
+  mkdirSync(folder, { recursive: true });
+  mkdirSync(repo);
+  const other = createServer();
+  await new Promise((done) => other.listen(0, "127.0.0.1", done));
+  const { port } = other.address();
+  await new Promise((done) => other.close(done));
+  writeFileSync(
+    join(folder, "board.json"),
+    JSON.stringify({ port, repos: { "acme/shop": { path: repo } } }),
+  );
+  const open = (...more) => {
+    const child = spawn(
+      process.execPath,
+      [join(ROOT, "dist/cli.js"), "serve", ...more],
+      { cwd: repo, env: { HOME: home, PATH: `${s.bin}:/usr/bin:/bin` } },
+    );
+    context.after(() => child.kill("SIGKILL"));
+    const run = { child, out: "" };
+    child.stdout.on("data", (chunk) => (run.out += chunk));
+    run.end = new Promise((done) => child.on("close", done));
+    return run;
+  };
+  const phone = `En el teléfono: http://mac-ana.tail1.ts.net:${port}/shop\n`;
+
+  const first = open();
+  await until(async () => first.out.includes(phone), 10_000);
+  const again = open();
+  assert.equal(await again.end, 0);
+  assert.ok(again.out.includes(phone), again.out);
+  first.child.kill("SIGTERM");
+  await first.end;
+  assert.equal(first.out.split(phone).length, 2);
+
+  // NOTE: what the one before left published is taken away.
+  const local = open("--no-tailscale");
+  await until(async () => t.serve().TCP[port] === undefined, 10_000);
+  await until(async () => local.out.includes("Ctrl-C"), 10_000);
+  assert.doesNotMatch(local.out, /En el teléfono/u);
 });

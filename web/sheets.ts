@@ -1,13 +1,12 @@
-/** @file What opens over the page: a topic, closing, what is half done, groups and settings. */
+/** @file What opens over the page: a topic, closing, what is half done and settings. */
 import type { Card, TopicRef } from "../src/board.js";
 import type { Decision, Decisions } from "../src/decisions.js";
 import { html, link, withCode, type Html, type Value } from "./html.js";
-import { renderGroupCard, revisitText } from "./render.js";
+import { revisitText } from "./render.js";
 import {
   confirmableKeys,
   countClosings,
   splitDecisions,
-  splitGroups,
   stillToClose,
   type Closing,
   type Closings,
@@ -374,28 +373,6 @@ function renderHalf(key: string, view: View): Html {
 }
 
 /**
- * Where a group is chosen on the phone, and any of many on the Mac.
- * @param view - What the page shows.
- * @returns It, the finished ones apart.
- */
-function renderGroupSheet(view: View): Html {
-  const { all, pick, finished: title } = texts.groups;
-  const { active, finished } = splitGroups(view.board);
-
-  return sheet(
-    pick,
-    html`<div class="gs all">
-      ${[{ key: null, title: all }, ...active].map((group) => renderGroupCard(view, group))}
-    </div>`,
-    finished.length > 0 &&
-      html`<h3>${title}</h3>
-        <div class="gs all">
-          ${finished.map((group) => renderGroupCard(view, group))}
-        </div>`,
-  );
-}
-
-/**
  * The link for the phone, or how to have one.
  * @param address - It.
  * @returns It.
@@ -497,8 +474,6 @@ export function renderSheet(open: Sheet, view: View): Html {
       return renderCloseSheet(open.closings, view);
     case "half":
       return renderHalf(open.key, view);
-    case "groups":
-      return renderGroupSheet(view);
     default:
       return renderSettings(open.slots, view);
   }

@@ -210,7 +210,7 @@ async function setup(context, more = {}) {
   mkdirSync(join(home, ".config", "agent-kitchen"), { recursive: true });
   const board = join(home, ".config", "agent-kitchen", "board.json");
   const port = await freePort();
-  writeFileSync(board, JSON.stringify({ port, other: 1 }));
+  writeFileSync(board, JSON.stringify({ port, other: 1, tailscale: false }));
 
   /** The package as another version of it, in a folder that goes away. */
   const release = (version) => {
@@ -295,6 +295,7 @@ test(
     assert.deepEqual(s.settings(), {
       port: s.port,
       other: 1,
+      tailscale: false,
     });
     const first = readFileSync(s.plist, "utf8");
     assert.equal(statSync(s.plist).mode & 0o777, 0o644);
@@ -862,5 +863,23 @@ test(
     const look = () => String(tell("print", `${domain}/${label}`));
     assert.match(look(), /^\tpath = .+one\.plist$/mu);
     await until(async () => /^\tstate = running$/mu.test(look()), 10_000);
+  },
+);
+
+test(
+  "on publishes it if there is Tailscale and shows the address; --no-tailscale takes it away",
+  withLsof,
+  async (context) => {
+    const s = await setup(context);
+    writeFileSync(s.board, JSON.stringify({ port: s.port }));
+    assert.equal(await s.run("install"), 0, s.said());
+    const link = `http://mac-ana.tail1.ts.net:${s.port}/`;
+    assert.ok(s.said().includes(`En el teléfono: ${link}`), s.said());
+    assert.ok(s.t.serve().TCP[s.port]);
+
+    assert.equal(await s.run("install", { isLocal: true }), 0, s.said());
+    assert.doesNotMatch(s.said(), /En el teléfono/);
+    assert.match(readFileSync(s.plist, "utf8"), /--no-tailscale/);
+    await until(async () => s.t.serve().TCP[s.port] === undefined, 10_000);
   },
 );

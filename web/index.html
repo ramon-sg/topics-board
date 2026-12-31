@@ -55,26 +55,38 @@
         </button>
       </header>
       <div id="offline"></div>
-      <div class="gs" id="missing" hidden></div>
+      <div id="missing" hidden></div>
+      <div id="skeleton" aria-hidden="true">
+        <div class="bone low"><i></i><i></i></div>
+        <div class="cols">
+          <div class="bone"><i></i><i></i><i></i></div>
+          <div class="bone"><i></i><i></i><i></i></div>
+          <div class="bone"><i></i><i></i><i></i></div>
+        </div>
+      </div>
       <main id="main" hidden>
         <div id="notices"></div>
-        <div class="gs" id="groups" role="group"></div>
+        <div id="groups"></div>
         <div class="cols">
           <section class="view" id="yours" aria-labelledby="title-yours">
             <header>
               <h2 id="title-yours" tabindex="-1"></h2>
               <div id="close-many"></div>
             </header>
+            <p class="why" id="why-yours"></p>
             <div class="tix" id="list-yours"></div>
           </section>
           <section class="view" id="working" aria-labelledby="title-working">
             <header><h2 id="title-working" tabindex="-1"></h2></header>
+            <p class="why" id="why-working"></p>
             <div class="tix" id="list-working"></div>
           </section>
           <section class="view" id="next" aria-labelledby="title-next">
             <header><h2 id="title-next" tabindex="-1"></h2></header>
+            <p class="why" id="why-next"></p>
             <div class="tix" id="list-next"></div>
           </section>
+          <p id="idle"></p>
         </div>
         <section class="view" id="topics" aria-labelledby="title-topics">
           <div id="plans"></div>

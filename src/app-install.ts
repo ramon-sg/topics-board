@@ -110,8 +110,20 @@ function isOurs(app: string): boolean {
  * @param tools - Of this computer.
  * @returns Its path.
  */
-function placeOf(tools: AppTools): string {
+function placeOf(tools: Pick<AppTools, "env">): string {
   return join(homeOf(tools.env), "Applications", `${APP_NAME}.app`);
+}
+
+/**
+ * The app of this computer.
+ * @param env - It says where the home is.
+ * @returns Its path; null if it is not installed.
+ * @example installedApp(process.env) // "/Users/ana/Applications/Topics Board.app"
+ */
+export function installedApp(env: NodeJS.ProcessEnv): string | null {
+  const app = placeOf({ env });
+
+  return isOurs(app) ? app : null;
 }
 
 /**

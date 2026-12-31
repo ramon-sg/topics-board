@@ -7,7 +7,8 @@ export const messages = {
 Panel local de los temas de issue-flow.
 
 Comandos:
-  serve [--port <n>]  Abre el panel en este equipo, en el puerto de board.json.
+  serve [--port <n>]  Abre el panel en este equipo, en el puerto de board.json. Si hay
+                      Tailscale, lo publica ahí y muestra el link y el QR para el teléfono.
   app install         Arma la app para Mac y la deja en ~/Applications.
   app remove          Borra la app y sus datos.
   on                  Lo deja en segundo plano, hasta que lo apagues o reinicies el Mac.
@@ -16,9 +17,11 @@ Comandos:
   link                Publica el panel en tu red de Tailscale y muestra la dirección y el QR
                       de este repo. Con --repo <dueño/nombre>, los de otro; fuera de un repo,
                       las direcciones de todos.
-  link --off          Deja de publicarlo.
+  link --off          Deja de publicarlo, también las próximas veces.
 
 Opciones:
+  --no-tailscale  Con serve u on: no lo publica en Tailscale esta vez.
+  --no-app        Con serve: no abre la app para Mac esta vez.
   -h, --help  Muestra esta ayuda.
   --version   Muestra la versión.`,
   unknown: (args: string): string =>
@@ -226,6 +229,11 @@ Opciones:
     removed: "Se borraron la app y sus datos. El panel sigue igual.",
     notRemoved: (reason: string): string => `No se pudo borrar: ${reason}`,
     notInstalled: "No está instalada.",
+    howToHave:
+      "También hay una app para Mac, con su ícono. Instálala una vez con: npx topics-board app install. Después se abre sola con el panel.",
+    opened:
+      "Se abrió la app. Si no la quieres, usa --no-app, o escribe «app»: false en board.json.",
+    notOpened: "No se pudo abrir la app. Ábrela desde Spotlight.",
   },
   link: {
     missing:
@@ -271,6 +279,7 @@ Opciones:
       `Tailscale también publica el puerto ${port}, donde ahora no responde nada. No se tocó, porque puede ser tuyo. Si es de un panel anterior, quítalo con ${command}.`,
     later:
       "Queda activado: si el panel está abierto, se publicará solo cuando se pueda. Para desactivarlo: topics-board link --off.",
+    phone: (url: string): string => `En el teléfono: ${url}`,
     done: (url: string): string => `Panel en ${url}`,
     doneFor: (repo: string, url: string): string => `${repo} en ${url}`,
     unknownRepo: (repo: string): string =>

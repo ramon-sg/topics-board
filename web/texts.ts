@@ -26,10 +26,6 @@ export const texts = {
     nothing: "Nada te espera",
     loading: "Leyendo los temas",
     noBoard: "No se pudo leer el panel",
-    slots: (used: number, total: number): string =>
-      used < total
-        ? `${total - used} de ${plural(total, "lugar libre", "lugares libres")} en este Mac`
-        : "Cupo completo en este Mac",
     firstRead: "La primera vez puede tardar un minuto.",
   },
   refresh: {
@@ -50,11 +46,20 @@ export const texts = {
   sections: {
     yours: {
       title: "Te toca",
-      empty: "Todo revisado y cerrado. Empieza un tema nuevo en «Por empezar».",
+      why: "Necesitan algo de ti para avanzar.",
+      empty: "Nada te espera. Empieza un tema nuevo en «Por empezar».",
     },
-    working: { title: "Trabajando", empty: "Nadie está trabajando." },
+    working: {
+      title: "En curso",
+      why: "Claude los está haciendo, o quedaron en pausa.",
+      empty: "No hay temas en curso.",
+    },
     next: {
       title: "Por empezar",
+      why: (free: number): string =>
+        free > 0
+          ? `No esperan a otro tema. Puedes empezar ${free} más.`
+          : "Este Mac ya tiene el máximo de temas a la vez.",
       empty:
         "No hay temas libres. Se destraban al terminar lo que está en curso.",
     },
@@ -64,6 +69,7 @@ export const texts = {
       empty: "Aquí no hay temas.",
     },
     label: "Secciones",
+    idle: "No hay temas en curso ni por empezar.",
   },
   waitingFirst: {
     text: "Hay más temas esperando tu OK que trabajando. Conviene responder esos antes de empezar otro.",
@@ -77,18 +83,15 @@ export const texts = {
     missingHelp: "Para sumarlo, corre `npx agent-kitchen apply` en ese repo.",
   },
   groups: {
-    label: "Grupos",
+    label: "Grupo",
     all: "Todos los grupos",
-    pick: "Elige un grupo",
+    active: "Con temas pendientes",
     finished: "Terminados",
     progress: (done: number, total: number): string =>
       `${done} de ${total} ${total === 1 ? "hecho" : "hechos"}`,
     going: (count: number): string => `${count} en curso`,
     waiting: (count: number): string =>
       count === 1 ? "1 te espera" : `${count} te esperan`,
-    more: (count: number): string => `Ver los ${count} grupos`,
-    moreFinished: (count: number): string =>
-      `Ver ${plural(count, "grupo terminado", "grupos terminados")}`,
     storedIn: "Los temas se guardan en",
     inDoubt: "Ante la duda",
     prioritize: "Primero",
@@ -106,6 +109,10 @@ export const texts = {
     starting: "Empezando",
     working: (ago: string): string =>
       ago === "" ? "En desarrollo" : `En desarrollo, último cambio${ago}`,
+    paused: (ago: string): string =>
+      ago === ""
+        ? "En pausa: no hay una sesión abierta en este Mac"
+        : `En pausa, último cambio${ago}`,
     justStarted: "Recién empezado",
     untaken: "Tiene issue y nadie lo está trabajando",
     noSession: "Tiene issue, pero no hay una sesión abierta en este Mac",
@@ -125,6 +132,7 @@ export const texts = {
     toClose: "Por cerrar",
     starting: "Empezando",
     working: "Trabajando",
+    paused: "En pausa",
     free: "Libre",
     blocked: "Bloqueado",
     unread: "Sin leer",
@@ -165,7 +173,7 @@ export const texts = {
     answer: "Responder",
     openClaude: "Abrir en Claude",
     decisions: "Decisiones",
-    resume: "Retomar",
+    resume: "Seguir con Claude",
     start: "Empezar",
     close: CLOSE_TOPIC,
     closeMany: (count: number): string => `Cerrar los ${count}`,

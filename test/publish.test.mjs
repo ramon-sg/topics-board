@@ -462,3 +462,30 @@ test("ending leaves it published", async (context) => {
   k.kept.stop();
   assert.deepEqual(k.serve(), web(PORT, to(PORT)));
 });
+
+test("without tailscale nothing is told, and it is published once there is one", async (context) => {
+  const t = tailscale(mac(context));
+  const log = [];
+  let isThere = false;
+  const kept = new LinkKeeper(
+    {
+      config: () => config({ tailscale: true, port: PORT }),
+      programs: {
+        ...t.programs,
+        find: (name) => (isThere ? t.programs.find(name) : null),
+      },
+      log: (line) => log.push(line),
+      onChange: () => {},
+    },
+    TIMES,
+  );
+  kept.start(PORT);
+  await sleep(200);
+  assert.deepEqual([log, t.calls()], [[], []]);
+  isThere = true;
+  try {
+    await until(() => kept.current() === LINK);
+  } finally {
+    kept.stop();
+  }
+});

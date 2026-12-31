@@ -40,11 +40,11 @@ import {
 import { Launchctl, ServiceError, type Loaded } from "./launchctl.js";
 import { tryLock } from "./lock.js";
 import { messages } from "./messages.js";
+import { linkText, waitForPhone } from "./phone.js";
 import { pageHere } from "./opened-from.js";
 import type { Output } from "./output.js";
 import { programsOf, type Programs } from "./programs.js";
 import { clearOldPorts } from "./old-ports.js";
-import { LinkError, linkNow } from "./publish.js";
 import { run } from "./run.js";
 import { textOf } from "./service-error.js";
 import { CLAUDE_VARIABLE, claudeFolder } from "./sessions.js";
@@ -76,6 +76,8 @@ export interface ServiceCommand extends Output {
   /** The node and bun to try, the best first. */
   runtimes?: string[];
   times?: ServiceTimes;
+  /** Whether not to publish it in Tailscale. */
+  isLocal?: boolean;
 }
 
 const SECOND_MS = 1000;
@@ -204,7 +206,7 @@ class Service {
    * @throws Error for the user if it cannot.
    */
   async #install(): Promise<number> {
-    const { env, say, warn, source = OWN_PACKAGE } = this.#command;
+    const { env, say, warn, source = OWN_PACKAGE, isLocal } = this.#command;
     const loaded = await this.#own();
     this.#leaveLogin();
     const agentEnv = this.#envWith("");
@@ -222,7 +224,15 @@ class Service {
       warn(texts.badClaude(folder));
     });
 
-    const plist = plistOf({ runtime, cli, log: this.#log, path, claude });
+    const plist = plistOf({
+      runtime,
+      cli,
+      log: this.#log,
+      path,
+      claude,
+      isLocal: isLocal === true,
+    });
+
     const before: Before = {
       loaded,
       plist: this.#read(),
@@ -242,7 +252,8 @@ class Service {
       },
     );
 
-    say(texts.installed(copy.version, port, await pageHere(agentEnv)));
+    const page = await pageHere(agentEnv);
+    say(texts.installed(copy.version, port, page));
     if (isEdited) warn(texts.edited(this.#plist));
     if (isVersioned(runtime)) versioned.unshift(runtime);
     if (versioned.length > 0) warn(texts.versioned(versioned));
@@ -252,6 +263,7 @@ class Service {
     }
 
     await clearOldPorts(port, programsOf(this.#envWith(plist)), say);
+    if (!isLocal) await waitForPhone(this.#envWith(plist), page, this.#command);
     say(texts.next);
 
     return 0;
@@ -390,7 +402,7 @@ class Service {
     say(loaded?.isRunning ? texts.running : texts.stopped);
     if (loaded?.lastExit) say(texts.lastExit(loaded.lastExit));
     say(texts.port(port, answering));
-    say(await this.#linkText(port, programs));
+    say(await linkText(port, programs));
     if (old !== null) say(texts.atLogin);
     say(texts.log(this.#log));
     say(texts.claude(claudeFolder(env)));
@@ -539,22 +551,6 @@ class Service {
     const text = all.subarray(all.length < from ? 0 : from).toString("utf8");
 
     return text.trim().split("\n").slice(-LOG_LINES).join("\n");
-  }
-
-  /**
-   * Where the panel is published.
-   * @param port - The one of the panel.
-   * @param programs - How to find tailscale.
-   * @returns It, for the user.
-   */
-  async #linkText(port: number, programs: Programs): Promise<string> {
-    try {
-      return texts.link(await linkNow(port, programs));
-    } catch (error) {
-      if (!(error instanceof LinkError)) throw error;
-
-      return texts.noLink(error.message);
-    }
   }
 
   /**

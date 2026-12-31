@@ -56,12 +56,6 @@ const does: Record<string, (on: string) => Promise<void> | void> = {
     page.filter = FILTERS.find((one) => one === on) ?? "all";
     page.draw();
   },
-  groups: () => page.open({ kind: "groups" }),
-  group: (on) => {
-    page.choose(on || null);
-    if (page.dialog.open) page.close();
-    page.draw();
-  },
   "all-halves": () => {
     page.allHalves = true;
     page.draw();
@@ -116,6 +110,12 @@ document.addEventListener("click", (event) => {
   if (control?.getAttribute("aria-disabled") !== "true") {
     void does[control?.dataset.do ?? ""]?.(control?.dataset.on ?? "");
   }
+});
+
+document.addEventListener("change", ({ target }) => {
+  if (!(target instanceof HTMLSelectElement) || target.id !== "group") return;
+  page.choose(target.value || null);
+  page.draw();
 });
 
 page.draw();
