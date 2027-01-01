@@ -51,6 +51,10 @@ function refuse(text: string): number {
 interface Flags {
   /** Only for `serve`. */
   port?: string;
+  /** Only for `serve` and `on`. */
+  "no-tailscale"?: boolean;
+  /** Only for `serve`. */
+  "no-app"?: boolean;
   /** Only for `link`, as `repo`, which does not go with it. */
   off?: boolean;
   repo?: string;
@@ -65,7 +69,11 @@ const COMMANDS: Partial<Record<string, (flags: Flags) => Promise<number>>> = {
   "app remove": async () => manageApp("remove", process.env, version()),
   link: async ({ off = false, repo = repoHere(process.env)?.name }) =>
     link(off, { ...COMMAND, ...(repo !== undefined && { repo }) }),
-  on: async () => service("install", COMMAND),
+  on: async (flags) =>
+    service("install", {
+      ...COMMAND,
+      isLocal: flags["no-tailscale"] === true,
+    }),
   off: async () => service("remove", COMMAND),
   status: async () => service("status", COMMAND),
   // NOTE: how they were called until 0.2.0, which agent-kitchen 0.18 left in package.json.
@@ -87,6 +95,8 @@ function isMisused(words: string, flags: Flags): boolean {
   return (
     !isKnown ||
     (flags.port !== undefined && words !== "serve") ||
+    (flags["no-app"] === true && words !== "serve") ||
+    (flags["no-tailscale"] === true && words !== "serve" && words !== "on") ||
     (flags.off === true && (words !== "link" || flags.repo !== undefined)) ||
     (flags.repo !== undefined && words !== "link")
   );
@@ -108,6 +118,8 @@ async function run(args: string[]): Promise<number> {
         help: { type: "boolean", short: "h" },
         version: { type: "boolean" },
         port: { type: "string" },
+        "no-tailscale": { type: "boolean" },
+        "no-app": { type: "boolean" },
         off: { type: "boolean" },
         repo: { type: "string" },
       },
@@ -131,7 +143,15 @@ async function run(args: string[]): Promise<number> {
 
   const port = flags.port === undefined ? undefined : portOf(flags.port);
   if (port === null) return refuse(messages.server.badPort);
-  const code = await serve(process.env, port, version());
+  const code = await serve(
+    process.env,
+    {
+      port,
+      isLocal: flags["no-tailscale"] === true,
+      hasApp: flags["no-app"] !== true,
+    },
+    version(),
+  );
 
   // NOTE: a read that goes on would keep the process alive, and nobody waits for it.
   process.exit(code);

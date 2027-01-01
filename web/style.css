@@ -172,16 +172,15 @@ h1 {
   font-weight: 700;
 }
 
-.repo {
-  color: var(--on);
-  font: 600 19px/1.2 var(--title);
-  overflow-wrap: anywhere;
-}
-
 .top p {
   color: var(--on-soft);
-  font-size: 14px;
-  margin-top: 3px;
+  font-size: 16px;
+  margin-top: 4px;
+}
+
+.top .hot {
+  color: var(--yolk);
+  font-weight: 600;
 }
 
 .ic {
@@ -254,48 +253,66 @@ h1 {
 }
 
 /* Groups */
-.gs {
-  display: grid;
-  gap: 10px;
+#groups {
+  background: var(--deep);
+  border-radius: 12px;
+  padding: 14px 16px;
   margin-bottom: 26px;
+  display: grid;
+  gap: 8px;
 }
 
-.gs:empty,
+#groups:empty,
 #offline:empty,
 .part:empty {
   display: none;
 }
 
-.g {
-  text-align: start;
-  border: 2px solid transparent;
-  border-radius: 12px;
-  background: var(--deep);
-  color: #fff;
-  padding: 14px 16px;
-  display: grid;
-  gap: 9px;
-  grid-template-rows: 1fr auto auto;
-}
-
-.g[aria-pressed="true"] {
-  border-color: #fff;
-}
-
-.g strong {
-  font: 600 19px/1.15 var(--title);
-}
-
-.g span {
+#groups label,
+.far p {
   font-size: 14px;
   color: var(--on-soft);
+}
+
+/* With less than 16px the iPhone zooms in when it is touched. */
+#group {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 44px 0 14px;
+  border: 1.5px solid #ffffff80;
+  border-radius: 10px;
+  appearance: none;
+  -webkit-appearance: none;
+  background:
+    linear-gradient(45deg, #0000 50%, #fff 50%) right 23px center / 7px 7px
+      no-repeat,
+    linear-gradient(135deg, #fff 50%, #0000 50%) right 16px center / 7px 7px
+      no-repeat,
+    var(--bg);
+  color: #fff;
+  font: 600 18px/1.2 var(--title);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+/* Windows of some browsers paint the list with these. */
+#group option,
+#group optgroup {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.far {
+  display: grid;
+  gap: 6px;
+  padding-top: 4px;
 }
 
 .bar {
   display: block;
   width: 100%;
-  height: 12px;
-  border-radius: 6px;
+  height: 10px;
+  border-radius: 5px;
   background: #ffffff2e;
 }
 
@@ -307,37 +324,51 @@ h1 {
   fill: var(--yolk);
 }
 
-.pick {
-  grid-template-columns: 1fr 24px;
-  column-gap: 14px;
+/* What is seen while nothing was read yet */
+#skeleton .cols {
+  display: grid;
+  gap: 18px;
 }
 
-.pick > * {
-  grid-column: 1;
+.bone {
+  background: var(--deep);
+  border-radius: 12px;
+  padding: 18px 16px;
+  margin-bottom: 26px;
+  display: grid;
+  gap: 14px;
 }
 
-.pick > svg:last-child {
-  grid-area: 1/2/4/3;
-  align-self: center;
-  width: 24px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2.2;
-  stroke-linecap: round;
+.bone i {
+  height: 14px;
+  border-radius: 7px;
+  background: #ffffff2e;
+  animation: breathe 1.4s ease-in-out infinite alternate;
 }
 
-.g.rest {
-  grid-template-rows: auto;
-  align-content: center;
-  font: 600 17px/1.2 var(--title);
+.bone i:first-child {
+  height: 24px;
+  width: 65%;
 }
 
-.gs.all {
-  margin: 0;
+.bone i:last-child:not(:first-child) {
+  width: 85%;
 }
 
-.gs.all .g[aria-pressed="true"] {
-  border-color: var(--yolk);
+@keyframes breathe {
+  to {
+    opacity: 0.4;
+  }
+}
+
+[data-first] .cols,
+[data-first] #topics,
+[data-first] #groups {
+  display: none;
+}
+
+[data-first] #skeleton .cols {
+  display: grid;
 }
 
 /* Sections */
@@ -357,6 +388,18 @@ h1 {
 .view h2 {
   font-size: 23px;
   font-weight: 700;
+}
+
+.why {
+  color: var(--on-soft);
+  font-size: 14px;
+  margin: -12px 0 14px;
+}
+
+#idle {
+  display: none;
+  margin-bottom: 28px;
+  color: var(--on-soft);
 }
 
 .part {
@@ -1158,10 +1201,6 @@ dialog[open] {
 }
 
 @media (max-width: 899px) {
-  #groups .g:not(.pick) {
-    display: none;
-  }
-
   .view {
     display: none;
   }
@@ -1176,7 +1215,6 @@ dialog[open] {
 
 @media (min-width: 900px) {
   nav,
-  .pick,
   [data-do="tab"] {
     display: none;
   }
@@ -1189,21 +1227,31 @@ dialog[open] {
   }
 
   #groups {
-    grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+    grid-template-columns: auto minmax(260px, 1fr) 2fr;
+    align-items: center;
+    gap: 14px 18px;
   }
 
-  #groups strong {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    overflow: hidden;
+  .far {
+    padding: 0 0 0 10px;
+  }
+
+  /* An empty column says nothing the top does not say. */
+  .view[data-none] {
+    display: none;
+  }
+
+  .cols:not(:has(.view:not([data-none]))) #idle {
+    display: block;
+    grid-column: 1 / -1;
   }
 
   [data-empty] .cols {
     display: none;
   }
 
-  .cols {
+  .cols,
+  #skeleton .cols {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 28px;
@@ -1218,6 +1266,10 @@ dialog[open] {
   .list.wide {
     columns: 2;
     column-gap: 0;
+  }
+
+  .list.wide:has(li:only-child) {
+    columns: 1;
   }
 
   .list.wide li {

@@ -1,11 +1,16 @@
 /** @file `topics-board serve`: keeps the panel running until it is told to end. */
 import { existsSync, fstatSync, ftruncateSync } from "node:fs";
+import { openApp } from "./app-open.js";
 import { ConfigError, readConfig } from "./config.js";
 import { PackageError } from "./files.js";
 import { LABEL } from "./launch-agent.js";
 import { healthOf } from "./health.js";
+import { tellPhone } from "./link.js";
 import { messages } from "./messages.js";
 import { openedFrom } from "./opened-from.js";
+import { TERMINAL } from "./output.js";
+import { programsOf } from "./programs.js";
+import { LinkError, linkNow } from "./publish.js";
 import { startPanel, type Panel } from "./server.js";
 
 /** The signals that end it: of the system and of the keyboard. */
@@ -110,7 +115,14 @@ async function isOpenAlready(
   // NOTE: launchd has to see that its own could not start, to try again later.
   if (env.XPC_SERVICE_NAME === LABEL) return false;
   if ((await healthOf(port)) === null) return false;
-  await tellAddress(env, port, messages.server.alreadyOpen);
+  const path = await tellAddress(env, port, messages.server.alreadyOpen);
+  try {
+    const address = await linkNow(port, programsOf(env));
+    if (address !== null) tellPhone(address, path, TERMINAL);
+  } catch (error) {
+    // NOTE: the one that is open tells what goes wrong with Tailscale.
+    if (!(error instanceof LinkError)) throw error;
+  }
 
   return true;
 }
@@ -120,51 +132,129 @@ async function isOpenAlready(
  * @param env - Where the settings are.
  * @param port - Where it listens.
  * @param textFor - What to say with the address.
+ * @returns The page of that repo; empty if there is none.
  */
 async function tellAddress(
   env: NodeJS.ProcessEnv,
   port: number,
   textFor: (url: string) => string,
-): Promise<void> {
+): Promise<string> {
   const { path, isUnknown } = await openedFrom(env);
   if (isUnknown) process.stderr.write(`${messages.server.notAdded}\n`);
   process.stdout.write(`${textFor(`http://127.0.0.1:${port}${path}`)}\n`);
+
+  return path;
+}
+
+/**
+ * Shows the address for the phone when there is one, once the one of here was told. In the
+ * background nobody would see it: `on` shows it.
+ * @param env - Where launchd says which service it is.
+ * @returns What to do with each address, and with the page of the repo.
+ */
+function phoneTeller(env: NodeJS.ProcessEnv): {
+  onLink: (address: string) => void;
+  onPath: (path: string) => void;
+} {
+  let shown = "";
+  let link = "";
+  let page: string | null = null;
+
+  /** Shows what is new, if all is known. */
+  const show = (): void => {
+    if (page === null || link === shown || env.XPC_SERVICE_NAME === LABEL) {
+      return;
+    }
+
+    shown = link;
+    tellPhone(link, page, TERMINAL);
+  };
+
+  return {
+    onLink: (address) => {
+      link = address;
+      show();
+    },
+    onPath: (path) => {
+      page = path;
+      show();
+    },
+  };
+}
+
+/**
+ * Opens the app for who runs this in a terminal: an agent or launchd do not look at it.
+ * @param env - The environment.
+ */
+async function showApp(env: NodeJS.ProcessEnv): Promise<void> {
+  if (!process.stdout.isTTY || env.XPC_SERVICE_NAME === LABEL) return;
+  const { say } = TERMINAL;
+  const { platform } = process;
+  await openApp({ env, programs: programsOf(env), platform, say });
+}
+
+/** How to run the panel, for what is not as the settings say. */
+export interface ServeOptions {
+  port?: number | undefined;
+  /** Whether not to publish it in Tailscale. */
+  isLocal?: boolean;
+  /** Whether to open the Mac app; true unless said. */
+  hasApp?: boolean;
 }
 
 /**
  * Runs the panel until a signal ends it, or its runtime is removed.
  * @param env - The environment.
- * @param port - The port, instead of the one of the settings.
+ * @param options - What is not as the settings say.
+ * @param options.port - Where to listen, instead of where they say.
+ * @param options.isLocal - Whether not to publish it in Tailscale.
+ * @param options.hasApp - Whether to open the Mac app.
  * @param version - Of this package.
  * @param runtime - What runs it.
  * @returns The exit code: 0 also if the panel was already open, and says where; 1 if it could
  *   not start or has to be started again, and says why.
  * @throws Error if it could not for a reason nobody expects.
- * @example process.exitCode = await serve(process.env, undefined, "0.1.0")
+ * @example process.exitCode = await serve(process.env, {}, "0.1.0")
  */
 export async function serve(
   env: NodeJS.ProcessEnv,
-  port: number | undefined,
+  { port, isLocal = false, hasApp = true }: ServeOptions,
   version: string,
   runtime: RunningRuntime = OWN_RUNTIME,
 ): Promise<number> {
   trimLog(env);
+  const phone = phoneTeller(env);
   let panel: Panel;
   let wanted = port ?? 0;
   try {
     wanted = port ?? readConfig(env).port;
-    panel = await startPanel({ env, port: wanted, version });
+    panel = await startPanel({
+      env,
+      port: wanted,
+      version,
+      isLocal,
+      onLink: phone.onLink,
+    });
   } catch (error) {
     const text = textOf(error, wanted);
     const { code } = error as NodeJS.ErrnoException;
-    if (code === "EADDRINUSE" && (await isOpenAlready(env, wanted))) return 0;
+    if (code === "EADDRINUSE" && (await isOpenAlready(env, wanted))) {
+      if (hasApp) await showApp(env);
+
+      return 0;
+    }
+
     process.stderr.write(`${text}\n`);
 
     return 1;
   }
 
   const ended = signalled();
-  await tellAddress(env, panel.port, messages.server.listening);
+  const { listening } = messages.server;
+  const path = await tellAddress(env, panel.port, listening);
+  // NOTE: the app opens the panel of the settings, not one that is beside it.
+  if (hasApp && port === undefined) await showApp(env);
+  phone.onPath(path);
   const problem = await Promise.race([ended, removed(runtime)]);
   if (problem) process.stderr.write(`${problem}\n`);
   await panel.stop();

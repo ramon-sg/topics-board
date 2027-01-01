@@ -8,6 +8,7 @@ import type { Workspaces } from "./cmux.js";
 import type { Config, RepoConfig, Settings } from "./config.js";
 import type { BoardInput, Workspace } from "./places.js";
 import { withoutPaths } from "./problems.js";
+import type { KeptRepo, ReposKeeper } from "./kept-repos.js";
 import type { RepoData, RepoProblem } from "./repos.js";
 import type { Session } from "./sessions.js";
 import { Starting } from "./starting.js";
@@ -72,6 +73,8 @@ interface Reading {
   path: string;
   good: { data: RepoData; at: number } | null;
   problem: RepoProblem | null;
+  /** Whether it is what was kept from before the panel opened, and was not read since. */
+  isKept: boolean;
 }
 
 const TIMES: ReaderTimes = { waitMs: 3000, reuseMs: 5000 };
@@ -164,6 +167,11 @@ export class Reader {
 
   #isSlow = false;
 
+  /** Whether this computer was read: before it, what was kept would show wrong places. */
+  #hasLocal = false;
+
+  readonly #keeper: ReposKeeper | null;
+
   #signature = "";
 
   /** Who waits for something to show. */
@@ -173,7 +181,14 @@ export class Reader {
     sources: Sources,
     times: ReaderTimes = TIMES,
     starting: Starting = new Starting(),
+    keeper: ReposKeeper | null = null,
   ) {
+    this.#keeper = keeper;
+    for (const [repo, { path, data, at }] of keeper?.read() ?? []) {
+      const good = { data, at };
+      this.#repos.set(repo, { path, good, problem: null, isKept: true });
+    }
+
     this.starting = starting;
     this.#sources = sources;
     this.#times = times;
@@ -186,21 +201,22 @@ export class Reader {
    */
   last(): State | null {
     const config = this.#config;
-    const hasSome =
-      this.#doneAt !== null || (this.#isSlow && this.#repos.size > 0);
-
-    if (config === null || !hasSome) return null;
+    if (config === null) return null;
+    const isPart = this.#isSlow || (this.#hasLocal && this.#hasKept(config));
+    const hasSome = this.#doneAt !== null || (isPart && this.#repos.size > 0);
+    if (!hasSome) return null;
     const {
       repos,
       repoProblems: _problems,
       names,
       current,
+      app: _app,
       ...settings
     } = config;
 
     return {
       ...buildBoard(this.#input(config)),
-      refreshing: this.#isSlow,
+      refreshing: this.#isSlow || this.#hasKept(config),
       settings,
       names,
       current,
@@ -235,7 +251,14 @@ export class Reader {
     if (known !== null && age < reuseMs && !this.#full.isRunning) return known;
 
     const read = this.#full.shared();
-    const isDone = await endsWithin(read, this.#times.waitMs);
+    // NOTE: with something to show there is nothing to wait for: the new comes by itself.
+    const isDone =
+      known?.refreshing !== true &&
+      (await Promise.race([
+        endsWithin(read, this.#times.waitMs),
+        this.#kept(),
+      ]));
+
     if (this.last() === null) {
       await Promise.race([
         read,
@@ -249,6 +272,38 @@ export class Reader {
     if (state === null) throw new Error("nothing was read");
 
     return { ...state, refreshing: !isDone && this.#full.isRunning };
+  }
+
+  /**
+   * Waits until what was kept can be shown.
+   * @returns False, when it is; never without it.
+   */
+  async #kept(): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (this.#keeper === null || this.#doneAt !== null) return;
+      this.#waiting.push(() => resolve(false));
+    });
+  }
+
+  /**
+   * Whether something of what was kept is still shown.
+   * @param config - The settings.
+   * @returns True if so.
+   */
+  #hasKept(config: Config): boolean {
+    return Object.keys(config.repos).some(
+      (repo) => this.#repos.get(repo)?.isKept === true,
+    );
+  }
+
+  /** Writes down what was read of each repo. */
+  #keep(): void {
+    const all = new Map<string, KeptRepo>();
+    for (const [repo, { path, good }] of this.#repos) {
+      if (good !== null) all.set(repo, { path, ...good });
+    }
+
+    this.#keeper?.write(all);
   }
 
   /**
@@ -268,7 +323,10 @@ export class Reader {
       path === undefined ? null : this.#turnsOf(repo, path).fresh(),
       this.#local.fresh(),
       ...Object.entries(repos)
-        .filter(([other]) => other !== repo && !this.#repos.has(other))
+        .filter(
+          ([other]) =>
+            other !== repo && this.#repos.get(other)?.isKept !== false,
+        )
         .map(async ([other, { path: checkout }]) =>
           this.#turnsOf(other, checkout).shared(),
         ),
@@ -468,9 +526,16 @@ export class Reader {
     this.#repos.set(
       repo,
       "problem" in read
-        ? { path, good, problem: read }
-        : { path, good: { data: read, at: Date.now() }, problem: null },
+        ? { path, good, problem: read, isKept: false }
+        : {
+            path,
+            good: { data: read, at: Date.now() },
+            problem: null,
+            isKept: false,
+          },
     );
+
+    if (!("problem" in read)) this.#keep();
   }
 
   /** Reads what is on this computer. Throws ConfigError if the settings cannot be used. */
@@ -485,6 +550,13 @@ export class Reader {
         // NOTE: with its worktrees, or a new repo would show for a moment without them.
         // NOTE: and not over settings that were written since these were read.
         if (writes === this.#writes) this.#config = config;
+        for (const [repo, { path, isKept }] of this.#repos) {
+          if (isKept && config.repos[repo]?.path !== path) {
+            this.#repos.delete(repo);
+          }
+        }
+
+        this.#hasLocal = true;
         this.publish();
       })(),
       (async () => {

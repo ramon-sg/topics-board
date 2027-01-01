@@ -32,7 +32,8 @@ const DEFAULTS = {
   slots: 10,
   port: 4790,
   terminal: "auto",
-  tailscale: false,
+  tailscale: true,
+  app: true,
   repos: {},
   repoProblems: {},
   names: [],
@@ -131,6 +132,7 @@ describe("readConfig", () => {
       port: 1024,
       terminal: "cmux",
       tailscale: true,
+      app: true,
       repos: {
         "acme/widgets": {
           path: join(s.home, "widgets"),
@@ -157,6 +159,7 @@ describe("readConfig", () => {
     ["port", "4790"],
     ["terminal", "iterm"],
     ["tailscale", "true"],
+    ["app", 0],
     ["repos", []],
     ["repos", null],
   ]) {

@@ -67,7 +67,6 @@ export type Sheet =
   | { kind: "topic"; key: string; decisions: Load<Decisions> | null }
   | { kind: "close"; closings: Closings }
   | { kind: "half"; key: string }
-  | { kind: "groups" }
   | { kind: "settings"; slots: number };
 
 /** Something done here that the board does not tell yet. */

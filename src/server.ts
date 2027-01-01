@@ -26,6 +26,7 @@ import {
   sendJson,
   STATUS,
 } from "./http.js";
+import { keptRepos } from "./kept-repos.js";
 import { LinkKeeper } from "./link-keeper.js";
 import { messages } from "./messages.js";
 import { withoutPaths } from "./problems.js";
@@ -55,6 +56,10 @@ export interface PanelOptions {
   /** How long an action is waited for when the panel ends. */
   stopMs?: number;
   log?: (line: string) => void;
+  /** Whether not to publish it in Tailscale, whatever the settings say. */
+  isLocal?: boolean;
+  /** Called with its address in Tailscale, each time it gets one. */
+  onLink?: (address: string) => void;
 }
 
 /** The panel, listening. */
@@ -156,7 +161,12 @@ class Router {
       config: () => readConfig(env),
       programs,
       log: this.#log,
-      onChange: () => this.#reader.publish(),
+      isLocal: options.isLocal === true,
+      onChange: () => {
+        this.#reader.publish();
+        const address = this.link.current();
+        if (address !== null) options.onLink?.(address);
+      },
     });
 
     const folder = sessionsFolder(env);
@@ -178,6 +188,7 @@ class Router {
         Date.now,
         options.port === 0 ? null : keptStarts(env, options.port),
       ),
+      options.port === 0 ? null : keptRepos(env, options.port, options.version),
     );
 
     this.#events = new Events(this.#reader, options.eventTimes);

@@ -27,6 +27,8 @@ export interface LinkTools {
   log: (line: string) => void;
   /** Called when the address changes. */
   onChange: () => void;
+  /** Whether this run is not to be published, whatever the settings say. */
+  isLocal?: boolean;
 }
 
 const TIMES: LinkTimes = {
@@ -142,6 +144,8 @@ export class LinkKeeper {
    *   for a while beside the usual panel, and is not published.
    */
   start(port: number): void {
+    // NOTE: the run before this one may have left it published.
+    this.#isLeft = this.#tools.isLocal === true && this.#isUsual(port);
     void this.#round(port);
   }
 
@@ -172,11 +176,25 @@ export class LinkKeeper {
   }
 
   /**
+   * Whether it is the port of the settings: another one may be published by the person.
+   * @param port - The one of the panel.
+   * @returns False also if they cannot be read.
+   */
+  #isUsual(port: number): boolean {
+    try {
+      return this.#tools.config().port === port;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Whether the settings ask to publish it.
    * @param port - The one of the panel.
    * @returns Null if they cannot be read now: then nothing changes.
    */
   #isOn(port: number): boolean | null {
+    if (this.#tools.isLocal === true) return false;
     try {
       const config = this.#tools.config();
 
@@ -235,6 +253,13 @@ export class LinkKeeper {
    * @param act - What.
    */
   async #try(act: () => Promise<void>): Promise<void> {
+    // NOTE: not having it is as usual, so it is not told; it may be installed later.
+    if (this.#tools.programs.find("tailscale") === null) {
+      this.#show(null);
+
+      return;
+    }
+
     const { firstMs, mostMs } = this.#times;
     try {
       await act();

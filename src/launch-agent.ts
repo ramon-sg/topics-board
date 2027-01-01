@@ -62,6 +62,8 @@ export interface AgentPlaces {
   path: string;
   /** The folder of Claude Code, if the person has it in another place. */
   claude?: string | null;
+  /** Whether not to publish the panel in Tailscale. */
+  isLocal?: boolean;
 }
 
 /**
@@ -93,6 +95,7 @@ export function plistOf(places: AgentPlaces): string {
     places.path,
   ].map((value) => `<string>${escapeXml(value)}</string>`);
 
+  const local = places.isLocal ? "\n    <string>--no-tailscale</string>" : "";
   const claude = places.claude
     ? `
     <key>${CLAUDE_VARIABLE}</key>
@@ -109,7 +112,7 @@ export function plistOf(places: AgentPlaces): string {
   <array>
     ${runtime}
     ${cli}
-    <string>serve</string>
+    <string>serve</string>${local}
   </array>
   <key>EnvironmentVariables</key>
   <dict>

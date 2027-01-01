@@ -1,6 +1,6 @@
 {
   "name": "topics-board",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A local panel for the topics of issue-flow: what waits for you, what is being worked on and what can start.",
   "license": "MIT",
   "type": "module",

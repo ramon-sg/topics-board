@@ -20,6 +20,21 @@ export interface LinkCommand extends Output {
 const texts = messages.link;
 
 /**
+ * Shows where the panel is for the phone, with its QR.
+ * @param address - The one of the panel in Tailscale.
+ * @param path - The page of the repo; empty for the panel.
+ * @param output - Where to write.
+ * @example tellPhone("https://mac.tail1.ts.net:4790", "/widgets", TERMINAL)
+ */
+export function tellPhone(address: string, path: string, output: Output): void {
+  const { say, canDraw } = output;
+  const url = new URL(path, address).href;
+  say(texts.phone(url));
+  if (canDraw) say(`\n${qrOf(url)}\n`);
+  say(texts.howTo);
+}
+
+/**
  * Shows the address of the repo that was asked for, or of each one, and one QR.
  * @param address - The one of the panel.
  * @param command - What to use.
