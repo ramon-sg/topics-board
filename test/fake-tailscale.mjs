@@ -1,6 +1,6 @@
 // A false `tailscale` with its own published ports in a file: no test asks the real one, which
 // publishes things of the person.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { STATUS } from "./panel.mjs";
 
@@ -10,11 +10,16 @@ export const HOST = "mac-ana.tail1.ts.net";
 export const CERTIFIED = { ...STATUS, CertDomains: [HOST] };
 
 const PROGRAM = `
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 const [state, log, ...args] = process.argv.slice(2);
 appendFileSync(log, JSON.stringify(args) + "\\n");
 const data = JSON.parse(readFileSync(state, "utf8"));
-const save = () => writeFileSync(state, JSON.stringify(data));
+// NOTE: in one step, since a test reads it while the panel publishes.
+const save = () => {
+  const next = state + "." + process.pid;
+  writeFileSync(next, JSON.stringify(data));
+  renameSync(next, state);
+};
 const fail = (text) => { console.error(text); process.exit(1); };
 const what = args.join(" ");
 const { serve } = data;
@@ -76,11 +81,14 @@ export function tailscale(s) {
     `exec "${process.execPath}" "${join(s.tmp, "tailscale.mjs")}" "${state}" "${log}" "$@"`,
   );
   const read = () => JSON.parse(readFileSync(state, "utf8"));
-  const set = (more) =>
+  const set = (more) => {
+    const next = `${state}.${process.pid}`;
     writeFileSync(
-      state,
+      next,
       JSON.stringify({ ...(existsSync(state) ? read() : {}), ...more }),
     );
+    renameSync(next, state);
+  };
   set({ status: STATUS, serve: OTHERS });
   const calls = () =>
     existsSync(log)
